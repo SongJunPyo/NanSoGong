@@ -1,0 +1,13 @@
+{
+  "commandId": "7b1d4c2e-5a3f-4e8b-9c60-2f1e8d7a6b02",
+  "commandToken": "example-command-token",
+  "expiresAt": "2026-11-30T10:13:00+09:00",
+  "command": {
+    "commandId": "7b1d4c2e-5a3f-4e8b-9c60-2f1e8d7a6b02",
+    "storeId": 1,
+    "type": "SEARCH_PRODUCTS",
+    "issuedAt": "2026-11-30T10:01:00+09:00",
+    "expiresAt": "2026-11-30T10:03:00+09:00",
+    "payload": { "keyword": "브라질 산토스 원두 1kg" }
+  }
+}

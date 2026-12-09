@@ -99,7 +99,7 @@ app:
     auto-job-enabled: true
 
   # 🔥 카페 트렌드 키워드 (#441). auto-job-enabled = 매일 05:30 KST, 보관된 결과(Redis 30일)가 없거나 baseDate 가 14일 이상 지났을 때만 Python 을 부른다 (AgentTrendKeywordJob)
-  #    로컬은 끈다: Redis 가 팀원마다 따로라 켜 두면 PC 마다 Claude 를 불러 각자 요금이 나간다. dev 서버(application-dev.yml)만 켠다. 운영은 따로 정한다
+  #    로컬은 끈다: Redis 가 팀원마다 따로라 켜 두면 PC 마다 Claude 를 불러 각자 요금이 나간다. dev 서버(application-dev.yml) · 운영(application-prod.yml)은 켠다
   trend-keyword:
     auto-job-enabled: false
 
@@ -189,7 +189,7 @@ app:
     tossplace-access-key: ${TOSSPLACE_ACCESS_KEY:}
     tossplace-access-secret: ${TOSSPLACE_ACCESS_SECRET:}
     supplier-base-url: ${SUPPLIER_BASE_URL:http://localhost:${MOCK_PORT:8089}/supplier/v1}
-    shop-base-url: ${SHOP_BASE_URL:http://localhost:${MOCK_PORT:8089}/shop/v1}          # 목업 쇼핑몰 (발주 제안 상품 확인, 실행기 연결 전 임시)
+    shop-base-url: ${SHOP_BASE_URL:http://localhost:${MOCK_PORT:8089}/shop/v1}          # 목업 쇼핑몰 (발주 제안 상품 확인). 비우면 쇼핑몰마다 partner-malls 주소 + /shop/v1
     mydata-base-url: ${MYDATA_BASE_URL:http://localhost:${MOCK_PORT:8089}/mydata/v1}
     connect-timeout: 3s
     read-timeout: 10s         # 이보다 늦으면 '결과 확인 중' 으로 처리한다 (목업의 timeout 시나리오는 30초)

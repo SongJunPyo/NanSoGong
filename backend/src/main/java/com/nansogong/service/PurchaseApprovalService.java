@@ -33,6 +33,7 @@ import java.util.Set;
  * → 결정 기록 + 승인 범위(에이전트) → 거래처 주문 방식에 따라
  *   - 연동 거래처(API): 발주(READY_TO_SEND, 승인 하나에 발주 하나) → 보내기 실행 요청(execution PURCHASE_ORDER_SEND · PENDING, 키 PURCHASE_ORDER_SEND:{업무 키}, #408)
  *   - 쇼핑몰(BROWSER): 그 쇼핑몰의 주문 대기 발주에 줄 하나 (#464 · #457 결정 6). 실행 요청은 [주문서 만들기](#408)에서 만든다
+ *   - 단골 가게 줄(#423): 그 가게의 주문 대기(MANUAL)에 줄 하나. 실행 요청은 없다 (연락 → 결과 입력)
  * - 후보의 도착 예정일이 오늘(KST)보다 앞서면 409 (#403 리뷰 1: 승인 범위 deliverBy 가 이미 지나 P5 에서 반드시 실패한다)
  * - 상품을 확인한 날보다 늦게 승인하면 그만큼 도착 기한을 미룬다 (arrivalIfApprovedOn, #411 리뷰 2): 보내기 직전 대조는 오늘 + 배송 기간으로 도착일을 다시 계산한다
  * - 승인 때 상품을 다시 조회하지 않는다. 가격 · 재고 · 판매자 · 도착일이 바뀐 것은 실제 주문(P5)이 주문 직전에 승인 범위와 대조한다
@@ -84,6 +85,9 @@ public class PurchaseApprovalService {
                 .filter(c -> c.candidateId().equals(candidateId)).findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "이 추천안에 없는 후보예요: " + candidateId));
         LocalDate today = LocalDate.now(KST);
+        if (candidate.isManualLine()) {
+            return new Decided(approveManualLine(memberId, storeId, suggestionId, reason, payload.itemId(), candidate, today), true);
+        }
         if (candidate.expectedArrival().isBefore(today)) {
             // 도착 예정일(= 승인 범위 deliverBy)이 지난 추천안은 실제 주문(P5)이 반드시 범위 불일치로 실패한다 (상품 재조회는 하지 않는다)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "도착 예정일이 이미 지난 후보예요. 다시 추천받아 주세요");
@@ -96,7 +100,8 @@ public class PurchaseApprovalService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "후보의 거래처가 없어졌어요. 새로 추천받아 주세요");
             }
             if (supplier.orderChannel() == PurchaseOrderChannel.MANUAL) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "거래처가 단골 가게(직접 주문)로 바뀌어 승인할 수 없어요. 직접 발주로 등록해 주세요");
+                // 온라인 상품 후보인데 거래처가 단골 가게로 바뀜. 단골 가게 줄은 위에서 따로 승인한다 (#423)
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "거래처가 단골 가게(직접 주문)로 바뀌어 승인할 수 없어요. 새로 발주 신청해 주세요");
             }
         } else {
             // 거래처로 등록하지 않은 제휴몰 후보 → 그 쇼핑몰 거래처를 만든다 (#457 결정 5). 승인이 실패하면 함께 되돌린다
@@ -111,7 +116,7 @@ public class PurchaseApprovalService {
                 candidate.optionId(), candidate.optionName(), arrivalIfApprovedOn(candidate, today));
         if (supplier.orderChannel() == PurchaseOrderChannel.BROWSER) {
             // 쇼핑몰은 쇼핑몰별 주문 대기에 모은다 (#464 · #457 결정 6). 보내기 실행 요청은 [주문서 만들기](#408)에서 만든다
-            PurchaseOrderResponse queue = purchaseOrderService.addToQueue(storeId, supplier.id(), record.approvalId(), line);
+            PurchaseOrderResponse queue = purchaseOrderService.addToQueue(storeId, supplier.id(), PurchaseOrderChannel.BROWSER, record.approvalId(), line);
             return new Decided(response(suggestionId, record, queue, supplierCreated), true);
         }
         List<PurchaseOrderService.ApprovedLine> lines = List.of(line);
@@ -121,6 +126,46 @@ public class PurchaseApprovalService {
         approvalService.createPurchaseOrderExecution(storeId, record.approvalId(), order.id(), sendKey(suggestion.workflowKey()),
                 sendRequest(order.id(), payload.itemId(), candidate, supplier.id(), supplier.orderChannel(), today));
         return new Decided(response(suggestionId, record, order, supplierCreated), true);
+    }
+
+    /**
+     * 단골 가게 줄 승인 (#423): 그 가게의 주문 대기(READY_TO_SEND · MANUAL)에 줄 하나로 더한다. 실행(execution)은 만들지 않는다
+     * (사장님이 가게에 연락해 주문한 뒤 결과를 입력한다). 상품을 확인하지 않았으므로 도착 기한 · 상품 대조는 없다.
+     * - 후보 거래처가 그대로 있고 단골 가게(MANUAL)여야 한다 (409)
+     * - 승인 범위: items[{ itemId, productRef null, optionId null, optionName null, sellerName null, qty, unitPrice(예상, 없으면 null), deliverBy null }],
+     *   maxTotalAmount = 예상 총액(없으면 null). 실제 주문 수량 · 금액은 결과 입력이 따로 남기고 승인 범위는 고치지 않는다
+     * - 주문 대기 줄의 도착 예정일 = 오늘 + 거래처 배송 기간 (모르면 null)
+     */
+    private PurchaseDecisionResponse approveManualLine(Long memberId, Long storeId, Long suggestionId, String reason, Long itemId,
+                                                       PurchaseSuggestionPayload.Candidate candidate, LocalDate today) {
+        PurchaseSupplierResponse supplier = purchaseSupplierService.getSuppliersByIds(storeId, List.of(candidate.supplierId())).get(candidate.supplierId());
+        if (supplier == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "단골 가게가 없어졌어요. 새로 발주 신청해 주세요");
+        }
+        if (supplier.orderChannel() != PurchaseOrderChannel.MANUAL) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "거래처가 단골 가게가 아니게 됐어요. 새로 발주 신청해 주세요");
+        }
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("itemId", itemId);
+        item.put("productRef", null);
+        item.put("optionId", null);
+        item.put("optionName", null);
+        item.put("sellerName", null);
+        item.put("qty", candidate.qty());
+        item.put("unitPrice", candidate.unitPrice());
+        item.put("deliverBy", null);
+        Map<String, Object> scope = new LinkedHashMap<>();
+        scope.put("supplierId", supplier.id());
+        scope.put("mallKey", null);
+        scope.put("candidateId", candidate.candidateId());
+        scope.put("items", List.of(item));
+        scope.put("maxTotalAmount", candidate.totalAmount());
+        ApprovalRecord record = approvalService.record(storeId, suggestionId, memberId, ApprovalDecision.APPROVED, reason, scope);
+        LocalDate arrival = supplier.leadTimeDays() == null ? null : today.plusDays(supplier.leadTimeDays());
+        PurchaseOrderService.ApprovedLine line = new PurchaseOrderService.ApprovedLine(itemId, candidate.qty(), candidate.unitsPerOrder(),
+                candidate.unitPrice(), null, candidate.productName(), null, null, null, arrival);
+        PurchaseOrderResponse queue = purchaseOrderService.addToQueue(storeId, supplier.id(), PurchaseOrderChannel.MANUAL, record.approvalId(), line);
+        return response(suggestionId, record, queue, false);
     }
 
     /** 보내기 실행 키: 발주 하나에 키 하나 (같은 발주를 두 번 보내지 않는다, #408). 거래처 API 의 Idempotency-Key 로도 쓴다 */

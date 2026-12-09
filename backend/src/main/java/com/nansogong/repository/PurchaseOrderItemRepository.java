@@ -58,6 +58,7 @@ public interface PurchaseOrderItemRepository extends JpaRepository<PurchaseOrder
     /**
      * 같은 거래처에서 품목마다 가장 최근 발주 줄의 관리 단위당 단가 (unit_price ÷ units_per_order, 반올림은 부르는 쪽).
      * 취소한 발주는 뺀다. 최근 = 주문 시각(없으면 만든 시각) → 줄 번호 순. 그 거래처 발주가 없는 품목은 빠진다 (#305 가격 상승률 기준)
+     * 실제로 사지 않은 줄도 뺀다 (#423): 결과 입력 전 단골 가게 주문 대기 줄 · 단가 없는 줄 · "주문 안 함"으로 끝난 줄
      */
     @Query(value = """
             select distinct on (l.item_id) l.item_id as itemId, l.unit_price / l.units_per_order as unitPrice
@@ -67,6 +68,9 @@ public interface PurchaseOrderItemRepository extends JpaRepository<PurchaseOrder
               and o.supplier_id = :supplierId
               and l.item_id in (:itemIds)
               and o.status <> 'CANCELED'
+              and l.unit_price is not null
+              and not (o.order_method = 'MANUAL' and o.status = 'READY_TO_SEND')
+              and not (l.line_status = 'CLOSED_REMAINING' and l.close_reason = '주문 안 함')
             order by l.item_id, coalesce(o.ordered_at, o.created_at) desc, l.purchase_order_item_id desc
             """, nativeQuery = true)
     List<ItemUnitPrice> findLastUnitPrices(@Param("storeId") Long storeId, @Param("supplierId") Long supplierId,

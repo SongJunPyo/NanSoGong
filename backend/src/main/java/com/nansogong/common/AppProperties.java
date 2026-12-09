@@ -156,7 +156,7 @@ public record AppProperties(
             @NotBlank String tossplaceBaseUrl,
             String tossplaceAccessKey,
             String tossplaceAccessSecret,
-            String shopBaseUrl                // 목업 쇼핑몰 (발주 제안 상품 확인, #305). 비어 있으면 쇼핑몰 조회를 하지 않는다
+            String shopBaseUrl                // 목업 쇼핑몰 (발주 제안 상품 확인, #305). 비어 있으면 쇼핑몰마다 partner-malls 주소 + /shop/v1
     ) {
         public boolean kakaoMock() { return isMock(kakaoBaseUrl, "/kakao"); }
         public boolean kmaMock() { return isMock(kmaBaseUrl, "/kma"); }

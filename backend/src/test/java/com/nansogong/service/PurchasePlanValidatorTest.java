@@ -103,9 +103,12 @@ class PurchasePlanValidatorTest {
         return validate(MILK, SUPPLIER, outcome, designatedRef, candidates);
     }
 
+    boolean alternatives = false;   // 단골 가게 "대안 탐색" 작업 (#423)
+
     PurchaseValidateResponse validate(long itemId, long designatedSupplier, PurchaseDesignatedOutcome outcome, String designatedRef,
                                       PurchasePlanRequest.Candidate... candidates) {
-        var inputs = new PurchasePlanValidator.Inputs(SUPPLIER, item(), malls, lastPrices, (shop, productId) -> checks.get(shop + "|" + productId));
+        var inputs = new PurchasePlanValidator.Inputs(SUPPLIER, item(), malls, lastPrices, (shop, productId) -> checks.get(shop + "|" + productId),
+                alternatives);
         return PurchasePlanValidator.validate(inputs, new PurchasePlanRequest(itemId,
                 new PurchasePlanRequest.Designated(designatedSupplier, designatedRef, outcome), List.of(candidates)));
     }
@@ -504,10 +507,106 @@ class PurchasePlanValidatorTest {
         designatedMilk();
         assertThat(planCodes(validate(PurchaseDesignatedOutcome.DESIGNATED_URL_ONLY, null, milkLine(9))))
                 .containsExactly(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
-        // 단골 가게 대안 탐색은 #423 전까지 받지 않는다
+        // 단골 가게 결과(MANUAL_SUPPLIER)는 대안 탐색 작업에서만 받는다
         PurchaseValidateResponse r = validate(PurchaseDesignatedOutcome.MANUAL_SUPPLIER, null, milkLine(9));
         assertThat(planCodes(r)).containsExactly(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
         assertThat(r.issues().get(0).message()).contains("단골 가게");
+    }
+
+    // ---- 단골 가게 대안 탐색 (#423) ----
+
+    static final PurchasePlanRequest.Alternative OWNER_REQUESTED = new PurchasePlanRequest.Alternative(PurchaseAlternativeReason.OWNER_REQUESTED, null);
+
+    @Test
+    void 대안_탐색은_제휴몰_후보만_사장님_요청_사유로_받고_지정_상품_조회_기록은_보지_않는다() {
+        alternatives = true;
+        lookedAt(MALL_B, product("B-1", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-B")));
+        PurchaseValidateResponse ok = validate(PurchaseDesignatedOutcome.MANUAL_SUPPLIER, null,
+                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OWNER_REQUESTED));
+        assertThat(ok.valid()).isTrue();
+        assertThat(ok.issues()).isEmpty();
+        assertThat(ok.candidates().get(0).calculated().totalAmount()).isEqualByComparingTo("228000");
+
+        // 단골 가게 자신 · 다른 대안 사유 · 사유 없음 · 지정 상품 코드가 있는 결과는 받지 않는다
+        looked(product("B-1", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-B")));
+        PurchaseValidateResponse self = validate(PurchaseDesignatedOutcome.MANUAL_SUPPLIER, null,
+                line("B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OWNER_REQUESTED));
+        assertThat(planCodes(self)).containsExactly(PurchasePlanIssueCode.SUPPLIER_MISMATCH);
+        assertThat(self.issues().get(0).message()).contains("단골 가게 자신");
+        assertThat(codes(validate(PurchaseDesignatedOutcome.MANUAL_SUPPLIER, null,
+                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OUT_OF_STOCK))))
+                .containsExactly(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
+        assertThat(codes(validate(PurchaseDesignatedOutcome.MANUAL_SUPPLIER, null,
+                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, null))))
+                .containsExactly(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
+        assertThat(codes(validate(PurchaseDesignatedOutcome.MANUAL_SUPPLIER, "P-1002",
+                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OWNER_REQUESTED))))
+                .containsOnly(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
+        // 대체 허용 조건은 대안처럼 본다 (냉장 · 1L 가 이름에 없으면 SUBSTITUTE_NOT_ALLOWED)
+        lookedAt(MALL_B, product("B-2", "우유 900ml x 10개", 9000, "ml", 22000, 3000, true, opt("OPT-B")));
+        assertThat(codes(validate(PurchaseDesignatedOutcome.MANUAL_SUPPLIER, null,
+                at(null, "mall-b", "B-2", "우유 900ml x 10개", "OPT-B", 10, "9000", 22000, 3000, OWNER_REQUESTED))))
+                .containsExactly(PurchasePlanIssueCode.SUBSTITUTE_NOT_ALLOWED);
+    }
+
+    // ---- 쇼핑몰 주 거래처 대안 추천 받기 (#615) ----
+
+    static final PurchasePlanRequest.Alternative OWNER_REQUESTED_FOR_MILK =
+            new PurchasePlanRequest.Alternative(PurchaseAlternativeReason.OWNER_REQUESTED, "P-1002");
+
+    @Test
+    void 쇼핑몰_주_거래처_대안_탐색은_지정_상품과_OWNER_REQUESTED_대안을_받는다() {
+        alternatives = true;
+        // 지정 상품 조회 기록은 없다 (사장님 요청이라 확인된 사유가 필요 없다)
+        looked(product("P-3001", "냉장 우유 1L x 10개", 10000, "ml", 27000, 0, true, opt("OPT-A")));
+        lookedAt(MALL_B, product("B-1", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-B")));
+
+        PurchaseValidateResponse r = validate(PurchaseDesignatedOutcome.OK, "P-1002",
+                line("P-3001", "냉장 우유 1L x 10개", "OPT-A", 9, "10000", 27000, 0, OWNER_REQUESTED_FOR_MILK),
+                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OWNER_REQUESTED_FOR_MILK));
+
+        assertThat(r.issues()).isEmpty();
+        assertThat(r.valid()).isTrue();
+        assertThat(codes(r, 0)).isEmpty();
+        assertThat(codes(r, 1)).isEmpty();
+    }
+
+    @Test
+    void 쇼핑몰_대안_탐색에_지정_상품_자신은_후보가_될_수_없다() {
+        alternatives = true;
+        designatedMilk();
+        lookedAt(MALL_B, product("P-1002", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-DEFAULT")));
+
+        PurchaseValidateResponse r = validate(PurchaseDesignatedOutcome.OK, "P-1002",
+                line("P-1002", "우유 1L x 10개", "OPT-DEFAULT", 9, "10000", 26000, 0, OWNER_REQUESTED_FOR_MILK),
+                at(null, "mall-b", "P-1002", "냉장 우유 1L x 10개", "OPT-DEFAULT", 9, "10000", 25000, 3000, OWNER_REQUESTED_FOR_MILK));
+
+        assertThat(codes(r, 0)).containsExactly(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
+        assertThat(codes(r, 1)).isEmpty();   // 같은 상품이어도 다른 쇼핑몰이면 대안이다
+    }
+
+    @Test
+    void 대안_탐색이_아닌_계획의_OWNER_REQUESTED_는_거절한다() {
+        designatedSoldOut();
+        lookedAt(MALL_B, product("B-1", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-B")));
+
+        assertThat(codes(validate(PurchaseDesignatedOutcome.OK, "P-1002",
+                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OWNER_REQUESTED_FOR_MILK))))
+                .contains(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
+        assertThat(codes(validate(PurchaseDesignatedOutcome.OUT_OF_STOCK, "P-1002",
+                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OWNER_REQUESTED_FOR_MILK))))
+                .contains(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
+    }
+
+    @Test
+    void 대안_탐색_작업은_단골_가게나_지정_상품_OK_결과로만_받는다() {
+        alternatives = true;
+        designatedSoldOut();
+        lookedAt(MALL_B, product("B-1", "냉장 우유 1L x 10개", 10000, "ml", 25000, 3000, true, opt("OPT-B")));
+        PurchaseValidateResponse r = validate(PurchaseDesignatedOutcome.OUT_OF_STOCK, "P-1002",
+                at(null, "mall-b", "B-1", "냉장 우유 1L x 10개", "OPT-B", 9, "10000", 25000, 3000, OUT_OF_STOCK));
+        assertThat(planCodes(r)).containsExactly(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED);
+        assertThat(r.valid()).isFalse();
     }
 
     @Test

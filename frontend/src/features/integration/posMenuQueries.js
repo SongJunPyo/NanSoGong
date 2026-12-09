@@ -19,6 +19,16 @@ export function usePosIntegrations() {
   })
 }
 
+/** 설정 > POS 서비스 연동의 금융 연동 카드. 상태만 읽는다 (앱에서 금융을 연결 · 해제하는 기능은 없다) */
+export function useFinanceIntegrations() {
+  const scope = useScope()
+  return useQuery({
+    queryKey: [...scope.root, 'finance-integrations'],
+    queryFn: ({ signal }) => integrationApi.getIntegrations(scope.storeId, { provider: 'OPEN_BANKING', signal }),
+    enabled: scope.ready,
+  })
+}
+
 export function usePosMenuMappings(integrationId, status, page) {
   const scope = useScope()
   return useQuery({

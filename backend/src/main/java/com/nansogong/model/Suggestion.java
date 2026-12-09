@@ -147,6 +147,13 @@ public class Suggestion {
         }
     }
 
+    /** 아직 결정 전인 버전이면 확인 완료 처리 (메뉴 제안을 레시피 저장 · 메뉴 추가에 썼다). 대체 · 만료 등 다른 상태는 그대로 둔다 */
+    public void acknowledgeIfUndecided() {
+        if (status == SuggestionStatus.PENDING || status == SuggestionStatus.ON_HOLD || status == SuggestionStatus.NEEDS_FIX) {
+            status = SuggestionStatus.ACKNOWLEDGED;
+        }
+    }
+
     /** 이 메뉴 제안으로 앱 메뉴를 추가했다 (신메뉴 추천 '메뉴 추가하기', #133). 한 제안에 한 번만: 이미 있으면 부르는 쪽이 막는다 */
     public void markMenuAdded(Long menuId) {
         this.addedMenuId = menuId;
@@ -164,6 +171,20 @@ public class Suggestion {
                 payload, evidence, null, businessDate, null);
         s.changeSource = SuggestionChangeSource.OWNER_EDITED;
         s.changeReason = changeReason;
+        return s;
+    }
+
+    /**
+     * AI 없이 서버가 계산해 만든 버전 (단골 가게 발주 제안, #423). 생성 맥락 · 추적 번호가 없다.
+     * regenerated = 사장님 재생성 요청으로 다시 계산한 버전이면 REGENERATE_REQUESTED, 아니면 SYSTEM_GENERATED
+     */
+    public static Suggestion createBySystem(Long storeId, String workflowKey, int version, Long parentSuggestionId,
+                                            SuggestionType type, int priority, String title, String summary,
+                                            Map<String, Object> payload, Map<String, Object> evidence,
+                                            LocalDate businessDate, boolean regenerated) {
+        Suggestion s = createByAi(storeId, workflowKey, version, parentSuggestionId, type, priority, title, summary,
+                payload, evidence, null, businessDate, null);
+        s.changeSource = regenerated ? SuggestionChangeSource.REGENERATE_REQUESTED : SuggestionChangeSource.SYSTEM_GENERATED;
         return s;
     }
 

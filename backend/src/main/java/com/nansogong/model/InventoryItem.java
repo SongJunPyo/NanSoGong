@@ -231,4 +231,9 @@ public class InventoryItem {
     public void deactivate() {
         this.active = false;
     }
+
+    /** 다시 사용. 이미 사용 중이면 아무것도 바뀌지 않는다. 같은 이름 확인은 부르는 쪽이 한다 */
+    public void reactivate() {
+        this.active = true;
+    }
 }

@@ -19,7 +19,9 @@ from app.browser_loop import StepPicker
 from app.clients.spring import SpringClient
 from app.graphs import coupon, home_analysis, menu_improve, purchase, purchase_execute, purchase_item, sales_analysis
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
+from app.item_lookups import ItemLookups
 from app.models.coupon import CouponJobInput
+from app.models.executor import ResultErrorCode
 from app.models.home_analysis import HomeAnalysisJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
 from app.models.menu_improve import MenuImproveJobInput
@@ -135,6 +137,8 @@ class RecipeDraftHandler:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.FOCUS_UNKNOWN_ITEM.value)
         if outcome == RecipeOutcome.SELECTED_ITEM_UNAVAILABLE:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.SELECTED_ITEM_UNAVAILABLE.value)
+        if outcome == RecipeOutcome.SELECTED_ITEMS_MISMATCH:
+            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.SELECTED_ITEMS_MISMATCH.value)
         if outcome == RecipeOutcome.BASE_MENU_NOT_FOUND:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.BASE_MENU_NOT_FOUND.value)
         raise ValueError(f"레시피 그래프가 결과 없이 끝났습니다: {outcome!r}")
@@ -212,6 +216,10 @@ class CouponSuggestHandler:
         raise ValueError(f"쿠폰 그래프가 결과 없이 끝났습니다: {outcome!r}")
 
 
+# 발주 제안 조회 중단 이유(실행기 결과 오류 코드) 중 쇼핑몰 로그인이 필요한 것. 그 밖(LOOKUP_ERROR 등)은 조회 오류
+AUTH_STOP_REASONS = {ResultErrorCode.AUTH_REQUIRED.value, ResultErrorCode.SESSION_EXPIRED.value}
+
+
 class PurchaseSuggestHandler:
     """발주 제안: 품목 하나의 후보 목록 (#460). 품목 · 거래처는 그래프가 맥락에서 읽는다.
 
@@ -222,12 +230,17 @@ class PurchaseSuggestHandler:
     graph_version = purchase_item.GRAPH_VERSION
     trace_tag = "purchase-suggest"
 
-    def __init__(self, spring: SpringClient, picker: purchase.CandidatePicker):
+    def __init__(self, spring: SpringClient, picker: purchase.CandidatePicker, executor_url: str = "",
+                 transport: httpx.BaseTransport | None = None):
+        """executor_url: BROWSER 쇼핑몰 상품 확인에 쓰는 실행기 주소 (#580). 없으면 그 조회만 LOOKUP_ERROR 로 작업이 멈춘다.
+        transport 는 테스트에서 가짜 실행기를 넣을 때만 쓴다."""
         self._spring = spring
         self._picker = picker
+        self._lookups = ItemLookups(spring, executor_url, transport=transport)
 
     def build_graph(self, checkpointer) -> CompiledStateGraph:
-        return purchase_item.build_item_purchase_graph(self._spring, self._picker, checkpointer=checkpointer)
+        return purchase_item.build_item_purchase_graph(self._spring, self._picker, checkpointer=checkpointer,
+                                                       lookups=self._lookups)
 
     def initial_state(self, start: JobStart) -> dict[str, Any]:
         alternatives_for = ItemPurchaseJobInput.model_validate(start.input).model_dump(mode="json")
@@ -242,10 +255,12 @@ class PurchaseSuggestHandler:
             return JobResult(JobStatus.SUCCEEDED, suggestion_id=state["suggestion_id"])
         if outcome == purchase.PurchaseOutcome.VALIDATION_FAILED:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.VALIDATION_FAILED.value)
-        # 조회 중단(로그인 필요 · 조회 오류) · 넣을 후보 없음은 전용 실패 코드가 없다. 어느 쪽인지와 그 이유는 이 로그에만 남는다 (코드만)
+        # 조회 중단은 로그인 필요와 조회 오류를 나눠 보고한다 (화면이 "쇼핑몰 다시 연결" · "잠시 뒤 다시"를 안내). 후보 없음은 GENERATION_FAILED
         if outcome == purchase.PurchaseOutcome.LOOKUP_STOPPED:
-            logger.warning("작업 %s: 상품 조회가 멈춰 발주 제안을 만들지 못함 (%s)", state["job_id"], state.get("stop_reason"))
-            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
+            reason = state.get("stop_reason")
+            logger.warning("작업 %s: 상품 조회가 멈춰 발주 제안을 만들지 못함 (%s)", state["job_id"], reason)
+            code = JobErrorCode.MALL_AUTH_REQUIRED if reason in AUTH_STOP_REASONS else JobErrorCode.LOOKUP_FAILED
+            return JobResult(JobStatus.FAILED, error_code=code.value)
         if outcome == purchase.PurchaseOutcome.NO_PLAN:
             designated = (state.get("designated") or {}).get("outcome")
             dropped = [candidate["code"] for candidate in state.get("dropped", [])]

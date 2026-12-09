@@ -6,7 +6,7 @@ package com.nansogong.model;
  * / OUT_OF_STOCK · PRODUCT_NOT_FOUND · PRICE_LIMIT_EXCEEDED · ARRIVAL_TOO_LATE · NO_DESIGNATED_PRODUCT 확인된 대안 사유 → 후보는 대안 (같은 이름의 {@link PurchaseAlternativeReason})
  * / DESIGNATED_URL_ONLY 주소만 있는 지정 상품 · UNIT_UNKNOWN 포장 단위를 바꿀 수 없음 · OPTION_UNKNOWN 살 옵션을 정할 수 없음
  *   · PRODUCT_DATA_INVALID 조회 결과를 계획에 쓸 수 없음 → 후보를 만들지 않는다 (Python 은 계획을 보내지 않는다)
- * / MANUAL_SUPPLIER 단골 가게 "대안 탐색" (#423 에서 Spring 쪽을 만든다. 지금은 받지 않는다)
+ * / MANUAL_SUPPLIER 단골 가게 "대안 탐색" (#423): 지정 상품 조회 없이 제휴몰 후보만 → 대안 사유 OWNER_REQUESTED. 대안 탐색 작업에서만 받는다
  */
 public enum PurchaseDesignatedOutcome {
     OK, OUT_OF_STOCK, PRODUCT_NOT_FOUND, PRICE_LIMIT_EXCEEDED, ARRIVAL_TOO_LATE, NO_DESIGNATED_PRODUCT,

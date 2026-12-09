@@ -6,6 +6,7 @@ Spring(#463)도 같은 예시로 Java 계약 테스트(PurchaseSuggestContractTe
 import copy
 import json
 import math
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from app.models.purchase_item import (
     PayloadCandidate,
     PlanIssue,
 )
+from app.models.purchase_execute import CommandToken
 from app.models.suggestion import SuggestionSave
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "purchase-suggest"
@@ -157,6 +159,32 @@ def test_lookup_request_to_main_supplier_has_both_mall_keys_null():
 def test_lookup_request_rejects_bad_mall(change):
     with pytest.raises(ValidationError):
         ItemSearchRequest.model_validate({**load("search.request.json"), **change})
+
+
+# ---------- 실행기 조회 (BROWSER, #580) ----------
+
+
+@pytest.mark.parametrize(("name", "request_name", "command_type"), [
+    ("lookup.accepted.response.json", "lookup.request.json", "LOOKUP_PRODUCT"),
+    ("search.accepted.response.json", "search.request.json", "SEARCH_PRODUCTS"),
+])
+def test_accepted_lookup_is_a_command_token_for_the_requested_lookup(name, request_name, command_type):
+    """purchase-lookups 의 202 본문은 주문서 만들기의 토큰 응답과 같은 모양이고, 명령은 요청한 조회 그대로다."""
+    example = load(name)
+    token = CommandToken.model_validate(example)
+
+    assert token.model_dump(by_alias=True, mode="json") == example     # 모르는 칸 · 빠진 칸이 없다
+    assert token.command.type == command_type
+    assert token.command.command_id == token.command_id
+    assert token.command.payload.model_dump(by_alias=True) == load(request_name)["payload"]
+
+
+@pytest.mark.parametrize("name", ["lookup.accepted.response.json", "search.accepted.response.json"])
+def test_accepted_lookup_expiry_rules(name):
+    token = CommandToken.model_validate(load(name))
+
+    assert token.command.expires_at - token.command.issued_at == timedelta(minutes=2)   # 조회 상한 120초
+    assert token.expires_at - token.command.expires_at == timedelta(minutes=10)         # 주문서 만들기(#558)와 같다
 
 
 # ---------- 계획 ----------
@@ -482,6 +510,40 @@ def test_owner_requested_is_only_for_manual_search():
     plan = load("validate.request.json")
     for line in plan["candidates"]:
         line["alternative"] = {"reason": "OWNER_REQUESTED", "designatedProductRef": None}
+
+    with pytest.raises(ValidationError):
+        ItemPlan.model_validate(plan)
+
+
+# ---------- 쇼핑몰 주 거래처 "대안 추천 받기" ----------
+
+
+def test_online_alternatives_plan_is_exactly_what_python_sends():
+    example = load("validate.alternatives.request.json")
+
+    plan = ItemPlan.model_validate(example)
+
+    assert plan.model_dump(mode="json") == example
+    # 지정 상품(주 거래처 줄)은 보내지 않는다. Spring 이 기준 버전에서 붙인다. 주 거래처의 다른 상품은 대안이 될 수 있다
+    assert plan.designated.outcome == "OK"
+    assert {c.mall() for c in plan.candidates} == {("mall", "mall-b"), ("supplier", plan.designated.supplier_id)}
+    assert all(c.alternative.reason == "OWNER_REQUESTED" and c.alternative.designated_product_ref == "P-1001"
+               for c in plan.candidates)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"productRef": "P-1001"},                                                          # 지정 상품 자신은 대안이 아니다
+        {"alternative": {"reason": "OWNER_REQUESTED", "designatedProductRef": None}},       # 기준 지정 상품을 가리킨다
+        {"alternative": {"reason": "OWNER_REQUESTED", "designatedProductRef": "P-9999"}},
+        {"alternative": {"reason": "OUT_OF_STOCK", "designatedProductRef": "P-1001"}},      # 사장님 요청이 사유다
+        {"alternative": None},
+    ],
+)
+def test_online_alternatives_plan_rejects_designated_product_or_other_reason(change):
+    plan = load("validate.alternatives.request.json")
+    plan["candidates"][1] = {**plan["candidates"][1], **change}
 
     with pytest.raises(ValidationError):
         ItemPlan.model_validate(plan)

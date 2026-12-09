@@ -11,6 +11,7 @@ import { connectionSummary } from '@/features/integration/mallConnectModel'
 import { usePosIntegrations } from '@/features/integration/posMenuQueries'
 import { posConnectionSummary } from '@/features/integration/posMenuModel'
 import SettingsProfileAvatar from '@/features/store/components/SettingsProfileAvatar'
+import { useLockSettings } from '@/hooks/useLockSettings'
 
 const Group = ({ title, children }) => (
   <>
@@ -31,6 +32,7 @@ export default function SettingsPage() {
   const logout = useLogout()
   const malls = useMallConnections()
   const posIntegrations = usePosIntegrations()
+  const lock = useLockSettings()
   const isAssistantEnabled = useAiAssistantStore((state) => state.isAssistantEnabled)
   const setAssistantEnabled = useAiAssistantStore((state) => state.setAssistantEnabled)
   return (
@@ -54,7 +56,6 @@ export default function SettingsPage() {
       </Group>
       <Group title="운영">
         <ListRow title="알림 설정" to="/settings/notifications" />
-        <ListRow title="운영 일정 관리" to="/schedule/new" />
       </Group>
       <Group title="환경설정">
         <div className="[&_.text-ink]:text-ink-sub">
@@ -62,7 +63,7 @@ export default function SettingsPage() {
         </div>
       </Group>
       <Group title="보안">
-        <ListRow title="민감 정보 잠금" value="켜짐" to="/settings/lock" />
+        <ListRow title="민감 정보 잠금" value={lock.data ? (lock.data.enabled ? '켜짐' : '꺼짐') : ''} to="/settings/lock" />
       </Group>
       <AuthButton variant="outline" busy={logout.pending} onClick={logout.submit}>
         로그아웃

@@ -6,8 +6,7 @@ import { useEffect, useState } from 'react';
 import Logo from './Logo';
 import PackShot from './PackShot';
 import { IconCart, IconHeart, IconMenu, IconMoon, IconPin, IconSearch } from './Icons';
-import { useMall, useCartItems } from '@/lib/store';
-import { useHydrated } from '@/lib/useHydrated';
+import { useMall, useMallReady, useCartItems } from '@/lib/store';
 import { CATEGORIES, getDeal } from '@/data/products';
 
 function SearchBox({ className = '' }) {
@@ -77,7 +76,7 @@ export function CartAddedPopover() {
 }
 
 export default function Header() {
-  const hydrated = useHydrated();
+  const hydrated = useMallReady();
   const router = useRouter();
   const session = useMall((s) => s.session);
   const member = useMall((s) => (s.session ? s.members[s.session] : null));
@@ -102,8 +101,7 @@ export default function Header() {
               <button
                 type="button"
                 onClick={() => {
-                  logout();
-                  router.push('/main');
+                  logout().then(() => router.push('/main'));
                 }}
               >
                 로그아웃

@@ -84,7 +84,7 @@ export default function HomeNotifications({ notifications, unreadCount, onRead, 
           </div>
           {error && <p role="alert" className="px-4 py-2 text-caption text-danger">{error.message}</p>}
           <ul className="max-h-[min(168px,calc(100dvh-180px))] overflow-y-auto overscroll-contain">
-            {/* 알림 = 이미 일어난 일의 기록. 읽지 않은 긴급만 위에 고정, 나머지는 최근순 */}
+            {/* 알림 = 이미 일어난 일의 기록. 읽음 · 긴급도와 관계없이 최근순 (읽음은 배경색으로 구분) */}
             {sortNotificationLog(notifications).map((notification) => {
               // 실행 결과가 있으면 결과(성공 · 부분 성공 …)로, 없으면 중요도로 표시
               const severity = HOME_RESULTS[notification.result] ?? HOME_SEVERITIES[notification.severity]

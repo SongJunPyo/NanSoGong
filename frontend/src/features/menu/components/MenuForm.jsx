@@ -33,7 +33,7 @@ export default function MenuForm({ initial, ...props }) {
   </>
 }
 
-function MenuFormBody({ initial, categories: list, initialRows, defaultCategory = '', onSaved, onCancel, onBusyChange, submitLabel }) {
+function MenuFormBody({ initial, categories: list, initialRows, defaultCategory = '', onSaved, onCancel, onBusyChange, submitLabel, draftJobId }) {
   const [draft, setDraft] = useState(() => initial ? draftFromMenu(initial) : emptyMenuDraft(defaultCategory))
   const [menuId, setMenuId] = useState(initial?.id ?? null)
   const [rows, setRows] = useState(initialRows)
@@ -45,7 +45,8 @@ function MenuFormBody({ initial, categories: list, initialRows, defaultCategory 
   const errorRef = useRef(null)
   const formId = useId()
   const action = useMenuActions()
-  const aiDraft = useRecipeDraft(menuId)
+  // 화면을 떠나도 초안이 끝나면 AI 도우미가 알리고, 그 알림(?draftJob=)으로 들어오면 초안을 채운다 (#585)
+  const aiDraft = useRecipeDraft(menuId, { notify: true, draftJobId })
 
   // AI 초안이 오면 편집기에 채운다 (같은 제안은 한 번만). 렌더 중에 한 번 맞추는 방식이라 effect 를 쓰지 않는다
   if (aiDraft.suggestion && aiDraft.suggestion.suggestionId !== suggestionId) {

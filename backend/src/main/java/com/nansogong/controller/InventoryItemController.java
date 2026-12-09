@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 재고 품목 (구현-3-1, UF-09). 삭제 대신 사용 중지만 있다 */
+/** 재고 품목 (구현-3-1, UF-09). 삭제 대신 사용 중지 · 다시 사용이 있다 */
 @RestController
 @RequestMapping("/api/stores/{storeId}/inventory-items")
 @RequiredArgsConstructor
@@ -103,5 +103,12 @@ public class InventoryItemController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deactivate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long itemId) {
         inventoryItemService.deactivate(LoginMember.id(jwt), storeId, itemId);
+    }
+
+    /** 다시 사용 (사용 중지 되돌리기). 같은 이름의 사용 중 품목이 있으면 409 */
+    @PatchMapping("/{itemId}/reactivate")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void reactivate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId, @PathVariable Long itemId) {
+        inventoryItemService.reactivate(LoginMember.id(jwt), storeId, itemId);
     }
 }

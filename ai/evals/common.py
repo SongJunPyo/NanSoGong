@@ -125,16 +125,19 @@ def run_eval(
     title: str,
     dataset: str,
     examples: list[dict],
-    data_dir: Path,
+    data_dir: Path | None,
     metadata_for: Callable[[dict], dict],
     experiment_prefix: str,
     graph_version: str,
     target_for: Callable[[Any, tuple[type[Exception], ...]], Target],
+    evaluators: list[Callable[[dict], dict]] = EVALUATORS,
+    report: Callable[[list[dict]], None] | None = None,
 ) -> int:
     """명령줄을 읽고 입력 검사 → 데이터셋 준비 → 평가 → 평균 출력. 종료 코드를 돌려준다 (0 끝남 · 2 하지 못함).
 
-    data_dir: 업무의 입력 파일 폴더 (evals/data/<업무>). metadata_for: 입력 하나 → 데이터셋 예시의 메타데이터.
-    target_for: (모델, 형식 오류) → 대상 함수.
+    data_dir: 업무의 입력 파일 폴더 (evals/data/<업무>). 입력이 모두 코드에 있는 업무(메뉴 개선)는 None.
+    metadata_for: 입력 하나 → 데이터셋 예시의 메타데이터. target_for: (모델, 형식 오류) → 대상 함수.
+    evaluators: 채점 함수 (기본: 결과 종류가 AnalysisOutcome 인 업무용). report: 실행 출력들 → 평균 뒤에 더 찍을 것.
     """
     parser = argparse.ArgumentParser(description=f"{title} 품질 평가 (실제 모델, 과금)")
     parser.add_argument("--repetitions", type=int, default=3, help="입력마다 몇 번 돌릴지 (모델 답이 매번 달라서)")
@@ -155,7 +158,7 @@ def run_eval(
     if not client.has_dataset(dataset_name=dataset):
         client.create_dataset(dataset, description=f"{title} 평가 입력 (Spring 맥락 응답, #472)")
     remote = [example.inputs for example in client.list_examples(dataset_name=dataset)]
-    problem = dataset_problem(dataset, remote, examples, has_data_files=any(data_dir.glob("*.json")))
+    problem = dataset_problem(dataset, remote, examples, has_data_files=data_dir is None or any(data_dir.glob("*.json")))
     if problem:
         print(problem)
         return 2
@@ -169,7 +172,7 @@ def run_eval(
     results = client.evaluate(
         target,
         data=dataset,
-        evaluators=EVALUATORS,
+        evaluators=evaluators,
         experiment_prefix=experiment_prefix,
         metadata={"model": settings.model_name(), "graphVersion": graph_version, "dataset": dataset},
         num_repetitions=args.repetitions,
@@ -181,5 +184,7 @@ def run_eval(
     print(f"모델 {settings.model_name()} · {graph_version} · 실행 {len(rows)}개")
     for key, value in averages(rows).items():
         print(f"  {key}: {value:.2f}")
+    if report:
+        report([row["run"].outputs or {} for row in rows])
     print(f"실험 {results.experiment_name}: {results.url or 'LangSmith → Datasets & Experiments'}")
     return 0

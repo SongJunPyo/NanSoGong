@@ -91,7 +91,8 @@ test('지켜본 작업이 실패하면 이전 결과는 두고 실패 문구를 
 test('운영 제안 이동: 기존 제안이면 그 제안, 아니면 목록. 자료 확인은 이동 없음', () => {
   assert.deepEqual(actionLink({ type: 'COUPON', suggestionId: 123 }).to, '/promotions/123')
   assert.deepEqual(actionLink({ type: 'COUPON', suggestionId: null }).to, '/promotions')
-  assert.equal(actionLink({ type: 'PURCHASE', suggestionId: 5 }).to, '/orders/recommendation')
+  assert.equal(actionLink({ type: 'PURCHASE', suggestionId: 5 }).to, '/orders/recommendation/5')
+  assert.equal(actionLink({ type: 'PURCHASE', suggestionId: null }).to, '/orders/recommendation')
   assert.equal(actionLink({ type: 'MENU', suggestionId: null }).to, '/menu/recommendations')
   assert.equal(actionLink({ type: 'MENU', suggestionId: 179 }).to, '/menu/recommendations?suggestionId=179')
   assert.equal(actionLink({ type: 'REVIEW', suggestionId: null }), null)

@@ -3,13 +3,21 @@
 가짜 Spring · 가짜 선택기만 쓴다 (실제 모델 · 쇼핑몰 · Spring 호출 없음).
 """
 
+import json
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
 import pytest
 from langchain_core.exceptions import OutputParserException
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.graphs.purchase import MAX_CANDIDATE_LOOKUPS, MAX_CANDIDATES_SHOWN, CandidatePickError, LlmCandidatePicker
 from app.graphs.purchase_item import GRAPH_VERSION, MAX_PARTNER_MALLS, build_item_purchase_graph
+from app.item_lookups import ItemLookups
+from app.models.purchase_execute import CommandToken
 from app.models.purchase_item import ItemPurchasePayload
+from tests.fake_browser import COMMAND_ID, FakeBrowser, executor_transport
 from tests.test_purchase_graph import FakeChatModel
 from tests.purchase_item_fakes import (
     CONTEXT,
@@ -29,6 +37,7 @@ from tests.purchase_item_fakes import (
     summary,
 )
 
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts" / "purchase-suggest"
 COFFEE = lookup("P-1001")                                # 지정 상품: 23,000 × 10 + 배송비 3,000 = 233,000 (12-01 도착)
 SAME_MALL = lookup("P-2001", name="브라질 산토스 원두 1kg", sellerName="라마바 로스터리", price=24500, shippingFee=2500,
                    expectedDeliveryDate="2026-12-04")      # 247,500
@@ -106,6 +115,8 @@ def test_out_of_stock_searches_every_mall_and_keeps_cheapest_two():
                for c in payload.candidates)
     assert [line["productRef"] for line in state["spares"]] == ["P-2003"]   # 남은 것은 예비
     assert "품절" in spring.saved[0].summary and "○○컬리" in spring.saved[0].summary
+    # 자동 대안 제안은 후보가 모두 대안이라 C1 = 가장 싼 대안 = 화면의 "추천"
+    assert "추천: ○○컬리 (배송비 포함 가장 쌈)" in spring.saved[0].summary
 
 
 def test_designated_product_is_not_shown_again_in_main_mall():
@@ -280,6 +291,64 @@ def test_pick_failure_is_logged_without_prompt_or_answer(caplog):
     assert state["outcome"] == "NO_PLAN"                              # 선택 실패는 그 쇼핑몰만 넘어간다
     assert "대안 후보 선택 실패 (OutputParserException)" in caplog.text    # 모델 설정 문제를 알 수 있게 오류 종류만
     assert "비밀 응답" not in caplog.text
+
+
+# ---------- 쇼핑몰(BROWSER) 상품 확인: 202 → 실행기 → 결과 묻기 (#580) ----------
+
+
+def browser_lookup_graph(polls: list) -> tuple[FakeItemSpring, FakeBrowser, list[float], Any]:
+    """지정 상품(P-1001) 조회에 Spring 이 202 토큰(계약 예시)을 주는 그래프. 실행기 · 시계는 가짜다."""
+    raw = json.loads((CONTRACTS / "lookup.accepted.response.json").read_text(encoding="utf-8"))
+    raw["commandId"] = raw["command"]["commandId"] = COMMAND_ID           # 가짜 실행기 주소에 맞춘다
+    spring = FakeItemSpring(tokens={("main", "P-1001"): CommandToken.model_validate(raw)},
+                            polls={UUID(COMMAND_ID): polls})
+    browser = FakeBrowser(answer_page=lambda path: path == "/goods/P-1001")
+    slept: list[float] = []
+    clock = {"now": 0.0}
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock["now"] += seconds
+
+    lookups = ItemLookups(spring, "http://executor:10000", transport=executor_transport(browser, raw["commandToken"]),
+                          sleep=sleep, clock=lambda: clock["now"])
+    return spring, browser, slept, build_item_purchase_graph(spring, FakePicker(), lookups=lookups)
+
+
+def test_browser_designated_lookup_goes_through_the_executor_and_saves():
+    spring, browser, slept, graph = browser_lookup_graph([None, COFFEE.model_copy(update={"command_id": UUID(COMMAND_ID)})])
+
+    state = graph.invoke(dict(START_INPUT))
+
+    assert state["outcome"] == "SAVED"
+    assert [(r.action.value, r.path) for r in browser.received] == [("open", "/goods/P-1001"), ("finish", None)]
+    assert spring.polled == [UUID(COMMAND_ID)] * 2 and slept == [1.0]
+    assert [c.product_ref for c in saved_payload(spring).candidates] == ["P-1001"]
+    assert spring.calls == [("main", "P-1001")]                       # 쓸 수 있으니 대안을 찾지 않는다
+
+
+@pytest.mark.parametrize(("designated", "outcome"), [
+    (lookup("P-1001", **OUT_OF_STOCK), "OUT_OF_STOCK"),
+    (failed("FAILED", "PRODUCT_NOT_FOUND"), "PRODUCT_NOT_FOUND"),
+], ids=["out-of-stock", "not-found"])
+def test_browser_designated_out_of_stock_or_missing_goes_on_to_search(designated, outcome):
+    """202 경로에서도 품절 · 없음은 대안 사유다: 실행기 결과를 받아 주 거래처 검색으로 넘어간다 (200 경로와 같다)."""
+    spring, browser, _, graph = browser_lookup_graph([designated.model_copy(update={"command_id": UUID(COMMAND_ID)})])
+
+    state = graph.invoke(dict(START_INPUT))
+
+    assert [(r.action.value, r.path) for r in browser.received] == [("open", "/goods/P-1001"), ("finish", None)]
+    assert spring.calls[:2] == [("main", "P-1001"), ("main", f"검색:{KEYWORD}")]        # 대안을 찾으러 검색한다
+    assert state["designated"]["outcome"] == outcome
+
+
+def test_browser_lookup_without_result_stops_the_job_like_a_lookup_error():
+    spring, _, _, graph = browser_lookup_graph([])                    # 30초 안에 결과가 오지 않는다
+
+    state = graph.invoke(dict(START_INPUT))
+
+    assert (state["outcome"], state["stop_reason"]) == ("LOOKUP_STOPPED", "LOOKUP_ERROR")
+    assert spring.saved == [] and spring.calls == [("main", "P-1001")]   # 품절이 아니므로 대안을 찾지 않는다
 
 
 # ---------- 멈춤 · 계획 없음 ----------
@@ -479,6 +548,8 @@ def test_manual_alternative_search_finds_partner_candidates_only():
     assert all(c.alternative.model_dump() == {"reason": "OWNER_REQUESTED", "designatedProductRef": None}
                for c in payload.candidates)
     assert "요청하신 대로" in spring.saved[0].summary
+    # 화면은 단골 가게 줄(C1)에 "추천"을 붙인다 → 요약은 대안 첫 줄을 "추천"이라 하지 않는다
+    assert "대안 중 가장 싼 곳: ○○컬리" in spring.saved[0].summary and "추천:" not in spring.saved[0].summary
 
 
 def test_manual_search_without_usable_candidate_makes_no_new_version():
@@ -517,8 +588,66 @@ def test_manual_supplier_without_alternatives_input_does_nothing():
     assert state["outcome"] == "NO_PLAN" and spring.calls == []
 
 
-def test_alternatives_input_for_online_supplier_does_nothing():
-    spring = FakeItemSpring(products={"main": {"P-1001": COFFEE}})
+# ---------- 쇼핑몰 주 거래처 "대안 추천 받기" (지정 상품 OK 인 추천에서 사장님이 요청) ----------
+
+
+def online_alternative_spring(**changes) -> FakeItemSpring:
+    """주 거래처 ○○마켓(지정 P-1001, 쓸 수 있음) + 제휴몰 ○○컬리. 주 거래처 검색 결과에 지정 상품도 있다."""
+    defaults = {
+        "products": {"main": {"P-1001": COFFEE, "P-2001": SAME_MALL}, "mall-b": {"B-3101": PARTNER}},
+        "searches": {
+            "main": {KEYWORD: search(KEYWORD, summary("P-1001"), summary("P-2001"))},
+            "mall-b": {KEYWORD: search(KEYWORD, summary("B-3101"))},
+        },
+    }
+    return FakeItemSpring(**(defaults | changes))
+
+
+def test_online_alternative_search_finds_main_and_partner_candidates():
+    spring = online_alternative_spring()
+
+    state = run_manual(spring, FakePicker([["P-2001"], ["B-3101"]]))
+
+    assert state["outcome"] == "SAVED"
+    # 지정 상품은 다시 조회하지 않는다 (기준 추천에 이미 있다). 주 거래처 · 제휴몰을 모두 찾는다
+    assert spring.calls == [("main", f"검색:{KEYWORD}"), ("main", "P-2001"), ("mall-b", f"검색:{KEYWORD}"), ("mall-b", "B-3101")]
+    payload = saved_payload(spring)
+    supplier_id = CONTEXT.supplier.supplier_id
+    assert payload.designated.model_dump() == {"supplierId": supplier_id, "productRef": "P-1001", "outcome": "OK"}
+    assert [(c.mall(), c.product_ref) for c in payload.candidates] == [(("mall", "mall-b"), "B-3101"), (("supplier", supplier_id), "P-2001")]
+    assert all(c.alternative.model_dump() == {"reason": "OWNER_REQUESTED", "designatedProductRef": "P-1001"}
+               for c in payload.candidates)
+    [saved] = spring.saved
+    assert saved.summary.startswith("요청하신 대로 대신 살 다른 상품 2개를 찾았어요")
+    # 화면은 주 거래처 줄(C1)에 "추천"을 붙인다 → 요약은 대안 첫 줄을 "추천"이라 하지 않는다
+    assert "대안 중 가장 싼 곳: ○○컬리 (배송비 포함)" in saved.summary and "추천:" not in saved.summary
+
+
+def test_online_alternative_search_skips_designated_product_in_main_mall():
+    spring = online_alternative_spring()
+    picker = FakePicker([["P-2001"], ["B-3101"]])
+
+    run_manual(spring, picker)
+
+    main_found = picker.asked[0][1]
+    assert "P-1001" not in main_found and "P-2001" in main_found
+
+
+def test_online_alternative_candidate_failing_validation_is_dropped_not_researched():
+    spring = online_alternative_spring(validations=[["PRICE_LIMIT_EXCEEDED", None]])
+
+    state = run_manual(spring, FakePicker([["P-2001"], ["B-3101"]]))
+
+    assert state["outcome"] == "SAVED"
+    assert len(spring.validated) == 1                                  # 지정 상품 재탐색으로 가지 않는다
+    assert spring.calls.count(("main", f"검색:{KEYWORD}")) == 1
+    [saved] = spring.saved
+    assert [c["productRef"] for c in saved.payload["candidates"]] == ["P-2001"]
+    assert [d["productRef"] for d in saved.evidence["dropped"]] == ["B-3101"]
+
+
+def test_online_alternative_search_without_designated_product_does_nothing():
+    spring = online_alternative_spring(context=context(item={"purchaseConfig": None}))
 
     state = run_manual(spring, FakePicker())
 

@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -61,12 +62,26 @@ public class PurchaseSuggestController {
 
     @PostMapping("/suggestions/{suggestionId}/regenerations")
     @Operation(summary = "발주 추천안 재생성 요청",
-            description = "이 추천안의 품목으로 AI 가 다시 추천합니다 (새 버전 REGENERATE_REQUESTED). 시작하면 202. "
+            description = "이 추천안의 품목으로 AI 가 다시 추천합니다 (새 버전 REGENERATE_REQUESTED). 시작하면 202 + AI 작업. "
+                    + "단골 가게 추천안은 AI 없이 지금 필요량으로 바로 다시 계산해 201 + 새 추천안을 줍니다 (#423). "
                     + "같은 업무로 AI 작업이 진행 중이거나, 최신 버전의 검토 대기 · 보류가 아니거나, 이미 끝난 추천 흐름이면 409.")
-    public ResponseEntity<AgentJobResponse> regenerate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
-                                                       @PathVariable Long suggestionId) {
-        return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(purchaseSuggestService.regenerate(LoginMember.id(jwt), storeId, suggestionId));
+    public ResponseEntity<Object> regenerate(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                             @PathVariable Long suggestionId) {
+        PurchaseSuggestService.Regenerated regenerated = purchaseSuggestService.regenerate(LoginMember.id(jwt), storeId, suggestionId);
+        return regenerated.job() != null
+                ? ResponseEntity.status(HttpStatus.ACCEPTED).body(regenerated.job())
+                : ResponseEntity.status(HttpStatus.CREATED).body(regenerated.suggestion());
+    }
+
+    @PostMapping("/suggestions/{suggestionId}/alternative-jobs")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @Operation(summary = "단골 가게 발주 제안의 대안 탐색 (#423)",
+            description = "단골 가게 제안에서 제휴 쇼핑몰 후보를 AI 가 찾아, 끝나면 단골 가게 줄 + 제휴몰 후보(최대 2개)로 새 버전을 만듭니다. 202 + AI 작업. "
+                    + "단골 가게 제안이 아니거나, 최신 버전의 검토 대기 · 보류가 아니거나, 이미 끝난 추천 흐름이거나, 품목의 주 거래처가 그 가게가 아니게 됐거나, "
+                    + "찾을 제휴 쇼핑몰이 없거나, 같은 업무로 AI 작업이 진행 중이면 409. 후보를 하나도 못 찾으면 작업이 새 버전 없이 끝납니다.")
+    public AgentJobResponse searchAlternatives(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                               @PathVariable Long suggestionId) {
+        return purchaseSuggestService.searchAlternatives(LoginMember.id(jwt), storeId, suggestionId);
     }
 
     @PostMapping("/suggestions/{suggestionId}/decisions")

@@ -5,8 +5,11 @@ import { conditionFromForm, formFromPayload } from './promotionEditModel.js'
 export const COUPON_PREVIEW_NOTICE = '화면 시연 · 실제 고객 발송과 POS 등록은 하지 않아요.'
 export const COUPON_VALID_DAYS = [{ value: 7, label: '7일' }, { value: 14, label: '14일' }, { value: 30, label: '30일' }, { value: 1, label: '당일' }]
 
+/** 직접 등록 쿠폰 이름 칸의 회색 예시 문구. 값이 아니라서 사장님이 적으면 사라지고, 비워 두면 이름 오류로 막는다 */
+export const COUPON_NAME_PLACEHOLDER = '예: 주말 아메리카노 10% 할인'
+
 export function initialCouponDraft() {
-  return { title: '사장님이 보낸 쿠폰 도착', content: '감사의 마음을 담아, 쿠폰을 드려요.\n가벼운 마음으로 매장에 들러주세요!💝', buttonUrl: '', reward: 'DISCOUNT', discountType: 'RATE', discountValue: '10', giftName: '', minimumOrder: '', scope: 'ORDER', menuIds: [], validDays: 30 }
+  return { title: '', content: '감사의 마음을 담아, 쿠폰을 드려요.\n가벼운 마음으로 매장에 들러주세요!💝', buttonUrl: '', reward: 'DISCOUNT', discountType: 'RATE', discountValue: '10', giftName: '', minimumOrder: '', scope: 'ORDER', menuIds: [], validDays: 30 }
 }
 
 export function couponExpiry(date, days) {

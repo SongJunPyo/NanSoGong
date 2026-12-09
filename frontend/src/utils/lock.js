@@ -1,12 +1,19 @@
-// 잠글 수 있는 화면과 경로 (#526). 서버 LockScreen 값과 같다
-export const LOCK_SCREEN_LABELS = { SALES: '매출', SALES_ANALYSIS: '매출 분석', COUPON: '쿠폰 관리' }
+// 잠글 수 있는 화면과 경로 (#526). 서버 LockScreen 값과 같다. 하단 탭 단위로 잠근다
+import { activeTabForPath } from './navigation.js'
 
-/** 경로가 어느 잠금 화면에 속하는지. 매출 분석(/sales/costs) · 쿠폰 관리(/sales/promotions) 외의 /sales 는 매출 */
+export const LOCK_SCREEN_LABELS = { INVENTORY: '재고', MENU: '메뉴', FINANCE: '금융', COUPON: '쿠폰' }
+
+// 하단 탭(components/common/layout.jsx TABS)과 같은 경로 묶음 + 입고에서 이어지는 정정 요청. 탭 경로를 바꾸면 여기도 바꾼다
+const LOCK_TABS = [
+  { to: '/inventory', screen: 'INVENTORY', also: ['/orders', '/receiving', '/corrections'] },
+  { to: '/menu', screen: 'MENU' },
+  { to: '/finance', screen: 'FINANCE', also: ['/sales'] },
+  { to: '/benefits', screen: 'COUPON', also: ['/promotions', '/sales/promotions'] },
+]
+
+/** 경로가 어느 잠금 화면(탭)에 속하는지. 겹치면 더 긴 경로가 이긴다 (/sales/promotions 는 쿠폰) */
 export function lockedScreen(pathname) {
-  if (pathname === '/sales/costs' || pathname.startsWith('/sales/costs/')) return 'SALES_ANALYSIS'
-  if (pathname === '/sales/promotions' || pathname.startsWith('/sales/promotions/')) return 'COUPON'
-  if (pathname === '/sales' || pathname.startsWith('/sales/')) return 'SALES'
-  return null
+  return activeTabForPath(LOCK_TABS, pathname)?.screen ?? null
 }
 
 /** 간편 로그인 기기 목록의 날짜 (한국 시간, 2026.12.07). 없으면 null */

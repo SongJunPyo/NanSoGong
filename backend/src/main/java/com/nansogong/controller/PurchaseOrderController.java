@@ -1,6 +1,7 @@
 package com.nansogong.controller;
 
 import com.nansogong.common.LoginMember;
+import com.nansogong.dto.PurchaseManualResultRequest;
 import com.nansogong.dto.PurchaseNeedResponse;
 import com.nansogong.dto.PurchaseOrderCancelRequest;
 import com.nansogong.dto.PurchaseOrderCreateRequest;
@@ -65,12 +66,17 @@ public class PurchaseOrderController {
         return purchaseOrderService.createManual(LoginMember.id(jwt), storeId, request, idempotencyKey);
     }
 
-    /** 발주 목록. ?status=REQUESTED&status=PARTIALLY_RECEIVED (상태별). 기본은 최근 등록순 */
+    /**
+     * 발주 목록. ?status=REQUESTED&status=PARTIALLY_RECEIVED (상태별). 기본은 최근 등록순.
+     * 쇼핑몰 주문서 상태(checkoutState) · API 거래처 보내기 상태(sendStatus)를 함께 준다 (해당 발주만, 발주 현황 화면용)
+     */
     @GetMapping
     public Page<PurchaseOrderSummaryResponse> orders(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                      @RequestParam(name = "status", required = false) List<PurchaseOrderStatus> statuses,
                                                      @PageableDefault(size = 20, sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return purchaseOrderService.getOrders(LoginMember.id(jwt), storeId, statuses, pageable);
+        return purchaseOrderService.getOrders(LoginMember.id(jwt), storeId, statuses, pageable)
+                .map(order -> order.withProgress(purchaseCheckoutService.checkoutStateOf(storeId, order),
+                        purchaseOrderSendService.sendStatusOf(storeId, order)));
     }
 
     /**
@@ -99,6 +105,17 @@ public class PurchaseOrderController {
     public PurchaseOrderResponse removeQueueLine(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
                                                  @PathVariable Long purchaseOrderId, @PathVariable Long lineId) {
         return purchaseOrderService.removeQueueLine(LoginMember.id(jwt), storeId, purchaseOrderId, lineId);
+    }
+
+    /**
+     * 단골 가게 주문 결과 입력 (#423): 가게에 연락해 주문한 실제 수량 · 단가 · 배송비 → 발주 REQUESTED · 결제 UNKNOWN (금액은 서버가 계산).
+     * 단골 가게 주문 대기만 (아니면 409). 남은 품목을 모두 보낸다: 빠진 품목 · 없는 품목 · 같은 품목 두 번 · 모두 0 · 주문한 품목의 단가 없음은 400.
+     * qty 0 = 주문 안 함 (그 품목은 입고 예정에서 빠진다). 같은 내용을 다시 보내면 처음 결과를 그대로 준다
+     */
+    @PostMapping("/{purchaseOrderId}/manual-result")
+    public PurchaseOrderResponse recordManualResult(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                                    @PathVariable Long purchaseOrderId, @Valid @RequestBody PurchaseManualResultRequest request) {
+        return purchaseOrderService.recordManualResult(LoginMember.id(jwt), storeId, purchaseOrderId, request);
     }
 
     /** 발주 상세: 줄마다 주문 · 도착 · 정상 · 남은 수량 */

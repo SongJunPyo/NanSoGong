@@ -15,8 +15,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * AI 작업 시작 (#82): ai_job 행을 만들고 Python 에 접수를 보낸다. 레시피 초안 · 쿠폰 · 발주 제안이 같이 쓴다.
@@ -61,6 +63,21 @@ public class AgentJobStartService {
             throw new IllegalArgumentException("발주 실행은 매장당 하나라 이 메서드로 찾지 않는다");
         }
         return tx.execute(s -> agentJobRepository.findActiveForUpdate(storeId, jobType, workflowKey).map(AgentJobResponse::from));
+    }
+
+    /** 진행 중 상태 (PENDING · RUNNING · WAITING_AUTH) */
+    private static final Set<AgentJobStatus> ACTIVE = EnumSet.of(AgentJobStatus.PENDING, AgentJobStatus.RUNNING, AgentJobStatus.WAITING_AUTH);
+
+    /**
+     * 화면 조회용 진행 중 작업 (#573 · #574 리뷰, 없으면 빈 값). findActive 와 달리 행을 잠그지 않는다 (워커 보고 · 정리 작업과 부딪히지 않게).
+     * 기한이 지났는데 정리 전이면 FAILED · TIMED_OUT 으로 보여 준다 (매출 분석 runningJob 과 같음). 발주 실행은 받지 않는다.
+     */
+    public Optional<AgentJobResponse> findRunning(Long storeId, AgentJobType jobType, String workflowKey) {
+        if (jobType == AgentJobType.PURCHASE_EXECUTE) {
+            throw new IllegalArgumentException("발주 실행은 매장당 하나라 이 메서드로 찾지 않는다");
+        }
+        return agentJobRepository.findFirstByStoreIdAndJobTypeAndWorkflowKeyAndStatusInOrderByIdDesc(storeId, jobType, workflowKey, ACTIVE)
+                .map(job -> AgentJobResponse.from(job, Instant.now()));
     }
 
     /**

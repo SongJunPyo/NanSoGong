@@ -47,18 +47,27 @@ final class PurchasePlanValidator {
      * @param lastUnitPrices 거래처 번호 → 그 거래처에서 이 품목을 마지막으로 산 관리 단위당 단가 (없으면 빠진다)
      * @param checks         이 작업에서 처리한 상품 조회 기록 ((쇼핑몰 키, 상품 코드) → 마지막 결과, 없으면 null).
      *                       쇼핑몰 키는 {@link PurchaseProductLookupService#shopKey}
+     * @param alternatives   "대안 추천 받기" 작업 (#423 · #615). 단골 가게면 designated = MANUAL_SUPPLIER 이고 후보는 제휴몰에서만,
+     *                       쇼핑몰이면 designated = 지정 상품 OK 이고 후보는 주 거래처 쇼핑몰 · 제휴몰의 사장님 요청(OWNER_REQUESTED) 대안
      */
     record Inputs(Long supplierId, PurchaseContextResponse.Item item, List<PurchaseContextResponse.PartnerMall> partnerMalls,
-                  Map<Long, BigDecimal> lastUnitPrices, BiFunction<String, String, PurchaseProductCheck> checks) {
+                  Map<Long, BigDecimal> lastUnitPrices, BiFunction<String, String, PurchaseProductCheck> checks, boolean alternatives) {
+
+        Inputs(Long supplierId, PurchaseContextResponse.Item item, List<PurchaseContextResponse.PartnerMall> partnerMalls,
+               Map<Long, BigDecimal> lastUnitPrices, BiFunction<String, String, PurchaseProductCheck> checks) {
+            this(supplierId, item, partnerMalls, lastUnitPrices, checks, false);
+        }
 
         String mainShop() {
             return PurchaseProductLookupService.shopKey(supplierId, null);
         }
 
-        /** 이 작업에서 후보 · 조회를 받을 수 있는 쇼핑몰 키: 주 거래처 + 제휴몰 (제휴몰은 등록 여부와 관계없이 mallKey) */
-        Set<String> allowedShops() {
+        /** 이 작업에서 후보를 받을 수 있는 쇼핑몰 키: 주 거래처(includeMain) + 제휴몰 (제휴몰은 등록 여부와 관계없이 mallKey). 단골 가게 대안 탐색은 제휴몰만 */
+        Set<String> allowedShops(boolean includeMain) {
             Set<String> shops = new HashSet<>();
-            shops.add(mainShop());
+            if (includeMain) {
+                shops.add(mainShop());
+            }
             partnerMalls.forEach(mall -> shops.add(PurchaseProductLookupService.shopKey(null, mall.mallKey())));
             return shops;
         }
@@ -112,16 +121,24 @@ final class PurchasePlanValidator {
             issues.add(issue(PurchasePlanIssueCode.NO_NEED, name + "은(는) 지금 더 살 필요가 없어요"));
         }
         PurchaseDesignatedOutcome outcome = designated.outcome();
-        if (outcome != PurchaseDesignatedOutcome.OK && outcome.alternativeReason() == null) {
-            issues.add(issue(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED, outcome == PurchaseDesignatedOutcome.MANUAL_SUPPLIER
-                    ? "단골 가게 대안 탐색은 아직 받지 않아요"
-                    : name + "의 지정 상품 확인 결과(" + outcome + ")로는 후보를 만들 수 없어요"));
+        boolean manual = outcome == PurchaseDesignatedOutcome.MANUAL_SUPPLIER;
+        if (manual && !in.alternatives()) {
+            // 단골 가게 결과는 대안 탐색 작업에서만 (#423)
+            issues.add(issue(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED, name + "은(는) 단골 가게 대안 탐색 작업이 아니에요"));
+        } else if (in.alternatives() && !manual && outcome != PurchaseDesignatedOutcome.OK) {
+            // 대안 추천 받기는 주 거래처 줄만 있는 제안에서 시작한다: 단골 가게 또는 지정 상품 OK (#615)
+            issues.add(issue(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED, name + "의 대안 탐색은 지정 상품 확인 결과가 "
+                    + PurchaseDesignatedOutcome.MANUAL_SUPPLIER + " 또는 " + PurchaseDesignatedOutcome.OK + " 여야 해요"));
+        } else if (!manual && outcome != PurchaseDesignatedOutcome.OK && outcome.alternativeReason() == null) {
+            issues.add(issue(PurchasePlanIssueCode.ALTERNATIVE_UNCONFIRMED, name + "의 지정 상품 확인 결과(" + outcome + ")로는 후보를 만들 수 없어요"));
         }
-        Set<String> allowed = in.allowedShops();
+        Set<String> allowed = in.allowedShops(!(manual && in.alternatives()));
         for (int i = 0; i < plan.candidates().size(); i++) {
             PurchasePlanRequest.Candidate candidate = plan.candidates().get(i);
             if (!allowed.contains(in.shopOf(candidate))) {
-                issues.add(issue(PurchasePlanIssueCode.SUPPLIER_MISMATCH, "후보 " + (i + 1) + "의 쇼핑몰은 이 추천에서 찾을 수 없는 곳이에요"));
+                issues.add(issue(PurchasePlanIssueCode.SUPPLIER_MISMATCH, manual && in.alternatives() && in.mainShop().equals(in.shopOf(candidate))
+                        ? "후보 " + (i + 1) + "은(는) 단골 가게 자신이에요. 대안은 제휴 쇼핑몰에서만 찾아요"
+                        : "후보 " + (i + 1) + "의 쇼핑몰은 이 추천에서 찾을 수 없는 곳이에요"));
             }
         }
 
@@ -227,6 +244,10 @@ final class PurchasePlanValidator {
         String configured = config == null ? null : config.productRef();
         boolean hasDesignated = config != null && (config.productRef() != null || config.productUrl() != null);
         PurchaseDesignatedOutcome outcome = designated.outcome();
+        if (outcome == PurchaseDesignatedOutcome.MANUAL_SUPPLIER) {
+            // 단골 가게는 온라인 지정 상품이 없다. 대안 사유(OWNER_REQUESTED)는 사장님 요청이라 조회 기록으로 확인하지 않는다
+            return designated.productRef() != null ? Optional.of(name + "의 단골 가게 대안 탐색은 지정 상품 코드가 없어야 해요") : Optional.empty();
+        }
         if (outcome == PurchaseDesignatedOutcome.NO_DESIGNATED_PRODUCT) {
             return hasDesignated || designated.productRef() != null
                     ? Optional.of(name + "은(는) 지정 상품이 있어요. 지정 상품부터 확인해야 해요") : Optional.empty();
@@ -257,6 +278,19 @@ final class PurchasePlanValidator {
         PurchasePlanRequest.Alternative alternative = candidate.alternative();
         designatedProblem.ifPresent(message -> issues.add(unconfirmed(message)));
 
+        if (outcome == PurchaseDesignatedOutcome.OK && in.alternatives()) {
+            // 쇼핑몰 주 거래처 "대안 추천 받기" (#615): 후보는 모두 사장님 요청 대안이고, 주 거래처의 지정 상품 자신은 안 된다
+            if (alternative == null || alternative.reason() != PurchaseAlternativeReason.OWNER_REQUESTED
+                    || !Objects.equals(alternative.designatedProductRef(), designated.productRef())) {
+                issues.add(unconfirmed(name + "의 대안 추천은 사장님 요청(" + PurchaseAlternativeReason.OWNER_REQUESTED + ") 대안이어야 해요"));
+            } else if (isDesignatedProduct) {
+                issues.add(unconfirmed(name + "의 지정 상품(" + configured + ")은 대안이 될 수 없어요. 다른 쇼핑몰의 같은 상품은 돼요"));
+            } else {
+                substituteProblem(config, candidate.productName(), name)
+                        .ifPresent(message -> issues.add(issue(PurchasePlanIssueCode.SUBSTITUTE_NOT_ALLOWED, message)));
+            }
+            return;
+        }
         if (outcome == PurchaseDesignatedOutcome.OK) {
             if (alternative != null) {
                 issues.add(unconfirmed(name + "은(는) 지정 상품을 쓸 수 있는데 대안 사유가 적혀 있어요"));
@@ -269,7 +303,8 @@ final class PurchasePlanValidator {
             }
             return;
         }
-        PurchaseAlternativeReason reason = outcome.alternativeReason();
+        PurchaseAlternativeReason reason = outcome == PurchaseDesignatedOutcome.MANUAL_SUPPLIER
+                ? PurchaseAlternativeReason.OWNER_REQUESTED : outcome.alternativeReason();
         if (reason == null) {
             return;   // 계획 전체 문제로 따로 알렸다
         }
@@ -306,7 +341,7 @@ final class PurchasePlanValidator {
             case ARRIVAL_TOO_LATE -> designated.orderable() && item.neededBy() != null
                     && designated.product().expectedDeliveryDate() != null
                     && designated.product().expectedDeliveryDate().isAfter(item.neededBy());
-            case NO_DESIGNATED_PRODUCT, OWNER_REQUESTED -> false;   // 앞에서 따로 본다 · 아직 받지 않는다
+            case NO_DESIGNATED_PRODUCT, OWNER_REQUESTED -> false;   // 앞에서 따로 본다 (조회 기록으로 확인하는 사유가 아니다)
         };
         return confirmed ? Optional.empty() : Optional.of(name + "의 지정 상품 조회 결과로는 대안 사유(" + reason + ")가 확인되지 않아요");
     }

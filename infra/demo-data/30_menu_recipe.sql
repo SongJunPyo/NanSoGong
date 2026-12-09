@@ -54,14 +54,30 @@ INSERT INTO demo_menu (code, pos_code, name, category, price, spec, parent_name)
 ('E', 'M007', '에그타르트',     '디저트',   2500, NULL,   NULL),
 ('E', 'M008', '조각케이크',     '디저트',   5000, NULL,   NULL),
 ('E', 'O001', '샷 추가',        '옵션',      500, NULL,   '아메리카노');
+-- A 에 나중에 더한 메뉴 (24 ~ 29). 🚨 1 ~ 23 번호가 바뀌지 않게 항상 맨 뒤에 붙인다. 예측 모델이 모르는 번호라 이 메뉴만 같은 요일 평균으로 예측한다
+('A', 'M009', '카페모카',       '커피',     5000, NULL,   NULL),
+('A', 'M010', '콜드브루라떼',   '커피',     5500, NULL,   NULL),
+('A', 'M011', '복숭아아이스티', '음료',     4000, NULL,   NULL),
+('A', 'M012', '핫초코',         '음료',     4500, NULL,   NULL),
+('A', 'M013', '딸기라떼',       '음료',     6000, NULL,   NULL),
+('A', 'M014', '햄치즈샌드위치', '베이커리', 6000, NULL,   NULL);
+
+-- 출시일 (며칠 전). 없으면 3년 전부터. 50_sales 는 menu.created_at 날짜부터 판다
+--   딸기라떼는 겨울 한정 (12 ~ 3월만 판매, 50_sales demo_season)
+CREATE TEMP TABLE demo_launch (code text, name text, days_ago int);
+INSERT INTO demo_launch VALUES
+('A', '카페모카', 720), ('A', '복숭아아이스티', 560), ('A', '콜드브루라떼', 400),
+('A', '핫초코', 385), ('A', '딸기라떼', 385), ('A', '햄치즈샌드위치', 150);
 
 -- 🚨 기본 메뉴 번호는 1 ~ 23 으로 고정한다 (A 1~8 · B 9~15 · C 16~23): 수요 예측 모델(lgbm-v2)이 메뉴 번호를 피처로 쓰고,
 --    학습 때 본 번호가 1 ~ 23 이다 (ai/models/lgbm-v2/meta.json). 옵션 메뉴는 피처가 아니라 자동 번호 그대로
 INSERT INTO menu (menu_id, store_id, name, category, price, spec, sale_status, source, menu_type, parent_menu_id, created_at, updated_at)
 OVERRIDING SYSTEM VALUE
 SELECT row_number() OVER (ORDER BY x.ord), d.store_id, x.name, x.category, x.price, x.spec, 'ON_SALE', 'POS', 'MENU', NULL,
-       current_date - 1096, now()
-FROM demo_menu x JOIN demo_s d ON d.code = x.code WHERE x.parent_name IS NULL AND x.code IN ('A', 'B', 'C');
+       current_date - COALESCE(l.days_ago, 1096), now()
+FROM demo_menu x JOIN demo_s d ON d.code = x.code
+LEFT JOIN demo_launch l ON l.code = x.code AND l.name = x.name
+WHERE x.parent_name IS NULL;
 
 -- 직접 넣은 번호와 현재 카운터 중 큰 값으로 맞춘다 (옵션 메뉴 · 새 메뉴가 옛 번호를 다시 받지 않게)
 SELECT setval(pg_get_serial_sequence('menu', 'menu_id'),
@@ -97,6 +113,13 @@ INSERT INTO demo_recipe VALUES
 ('A', '치즈케이크', '치즈케이크', 1, 'OWNER'),
 ('A', '초코쿠키', '초코쿠키', 1, 'OWNER'),
 ('A', '샷 추가', '원두', 9, 'OWNER'),
+('A', '카페모카', '원두', 18, 'OWNER'), ('A', '카페모카', '우유', 180, 'OWNER'), ('A', '카페모카', '초코소스', 30, 'OWNER'),
+('A', '콜드브루라떼', '콜드브루원액', 60, 'OWNER'), ('A', '콜드브루라떼', '우유', 180, 'OWNER'),
+('A', '복숭아아이스티', '아이스티파우더', 35, 'OWNER'),
+('A', '핫초코', '초코소스', 40, 'OWNER'), ('A', '핫초코', '우유', 220, 'OWNER'),
+('A', '딸기라떼', '딸기청', 60, 'OWNER'), ('A', '딸기라떼', '우유', 180, 'OWNER'),
+('A', '햄치즈샌드위치', '식빵', 2, 'OWNER'), ('A', '햄치즈샌드위치', '햄', 1, 'OWNER'),
+('A', '햄치즈샌드위치', '슬라이스치즈', 1, 'OWNER'), ('A', '햄치즈샌드위치', '계란', 1, 'OWNER'),
 ('B', '아메리카노(L)', '원두', 20, 'OWNER'),
 ('B', '카페라떼(L)', '원두', 20, 'OWNER'), ('B', '카페라떼(L)', '우유', 250, 'OWNER'),
 ('B', '아이스티', '아이스티파우더', 30, 'AI_DRAFT'),
@@ -155,7 +178,7 @@ JOIN item it ON it.store_id = d.store_id AND it.name = '빵봉투'
 WHERE d.code = 'E' AND m.category IN ('베이커리', '디저트');
 
 INSERT INTO pos_menu_mapping (store_id, integration_id, pos_menu_code, pos_option_code, pos_name, menu_id, status, created_at, updated_at)
-SELECT d.store_id, d.pos_integration_id, x.pos_code, '', x.name, m.menu_id, 'MAPPED', current_date - 1096, now()
+SELECT d.store_id, d.pos_integration_id, x.pos_code, '', x.name, m.menu_id, 'MAPPED', m.created_at, now()
 FROM demo_menu x JOIN demo_s d ON d.code = x.code
 JOIN menu m ON m.store_id = d.store_id AND m.name = x.name AND m.menu_type = 'MENU'
 WHERE x.parent_name IS NULL
@@ -167,3 +190,8 @@ JOIN menu m ON m.store_id = d.store_id AND m.name = x.name AND m.menu_type = 'OP
 UNION ALL   -- POS 에 새로 생긴 메뉴: 아직 미연결 → 판매 항목 NEEDS_FIX, 데이터 보완 제안
 SELECT d.store_id, d.pos_integration_id, 'M900', '', '겨울 한정 라떼', NULL, 'UNMAPPED', current_date - 14, now()
 FROM demo_s d;
+
+-- 목표 원가율 (A 만, 사장님이 정한 값). 메뉴 개선 추천은 이 값과 28일 전 대비 이익 감소로 대상을 고른다
+--   지금 데이터로는 콜드브루(콜드브루원액 21일 전 30% 인상 → 원가율 37%, 이익 12% 감소)와 치즈케이크(원가율 42%)가 대상이다
+INSERT INTO menu_setting (store_id, target_cost_rate, drink_cost_rate, milk_drink_cost_rate, dessert_cost_rate, created_at, updated_at)
+SELECT store_id, 32, 30, 32, 38, current_date - 300, current_date - 300 FROM demo_s WHERE code = 'A';

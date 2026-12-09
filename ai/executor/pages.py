@@ -12,6 +12,8 @@
 - 경로는 적힌 그대로 비교한다. 인코딩된 글자(%2F 등) · '..' · 끝의 '/' 가 있으면 갈 수 없는 화면으로 본다 (우회 경로를 풀어 읽지 않는다)
 - 상품 번호 · 주문서 번호는 영문 · 숫자 · '-' · '_' 만 받는다
 - 검색어는 앞뒤 공백만 빼고 완전히 같아야 답 화면이다 (비슷한 검색어의 결과를 답으로 받지 않는다)
+- 검색 답 화면은 거르지 않은 첫 쪽이다. 쿼리에 sword 와 page=1(머리말 검색창이 붙인다) 밖의 칸(분류 · 배송 · 정렬 · 판매자 등)이
+  있거나 2쪽 이상이면 일부 결과라서 답이 아니다 (필터 결과 0건을 "검색 결과 없음"으로 보고하지 않게)
 """
 
 import re
@@ -43,6 +45,7 @@ class Page:
     product_id: str | None = None   # GOODS
     checkout_id: str | None = None  # CHECKOUT
     keyword: str | None = None      # SEARCH. sword 가 없거나 여러 개면 None
+    narrowed: bool = False          # SEARCH. 필터 · 정렬 · 2쪽 이상처럼 전체 결과의 일부만 보이는 화면
 
 
 OUTSIDE = Page(PageKind.OUTSIDE)
@@ -63,8 +66,10 @@ def classify(mall_url: str, target: str) -> Page:
     if segments == ["main"]:
         return Page(PageKind.MAIN)
     if segments == ["search"]:
-        swords = parse_qs(parts.query, keep_blank_values=True).get("sword", [])
-        return Page(PageKind.SEARCH, keyword=swords[0] if len(swords) == 1 else None)
+        query = parse_qs(parts.query, keep_blank_values=True)
+        swords = query.get("sword", [])
+        narrowed = bool(set(query) - {"sword", "page"}) or query.get("page", ["1"]) != ["1"]
+        return Page(PageKind.SEARCH, keyword=swords[0] if len(swords) == 1 else None, narrowed=narrowed)
     if segments == ["cart"]:
         return Page(PageKind.CART)
     if len(segments) == 2 and segments[0] == "goods" and _ID.fullmatch(segments[1]):
@@ -126,6 +131,7 @@ def click_error(current: Page, role: str, name: str, read_only: bool) -> Browser
     blocked = (
         current.kind == PageKind.CART                                   # 장바구니 화면에서는 무엇을 눌러도 장바구니가 바뀔 수 있다
         or (role == "button" and name.endswith("장바구니 담기"))          # 상품 상세 · 담기 창 · 검색 카드("○○ 장바구니 담기")
+        or (role == "button" and name == "장바구니")                     # 한바구니 상품 화면의 담기 버튼 (HanBuyPanel)
         or (role == "button" and name == "구매하기")                     # 한바구니 바로 사기
         or (role == "button" and name.endswith("주문하기"))              # "49,000원 주문하기"
         or (role == "link" and name.startswith("장바구니"))              # 머리말 "장바구니, 상품 2개"
@@ -138,6 +144,6 @@ def is_answer_page(command: ExecutorCommand, current: Page) -> bool:
     if isinstance(command, LookupProductCommand):
         return current.kind == PageKind.GOODS and current.product_id == command.payload.product_id
     if isinstance(command, SearchProductsCommand):
-        return (current.kind == PageKind.SEARCH and current.keyword is not None
+        return (current.kind == PageKind.SEARCH and current.keyword is not None and not current.narrowed
                 and current.keyword.strip() == command.payload.keyword.strip())
     return False

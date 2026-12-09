@@ -6,11 +6,14 @@ import com.nansogong.dto.PurchaseCheckoutExecution;
 import com.nansogong.dto.PurchaseCheckoutLine;
 import com.nansogong.dto.PurchaseCheckoutView;
 import com.nansogong.dto.PurchaseOrderResponse;
+import com.nansogong.dto.PurchaseOrderSummaryResponse;
 import com.nansogong.exception.MallAuthRequiredException;
 import com.nansogong.exception.PurchaseExecutorNotConfiguredException;
 import com.nansogong.model.ExecutionStatus;
 import com.nansogong.model.IntegrationMallStatus;
 import com.nansogong.model.PurchaseOrder;
+import com.nansogong.model.PurchaseOrderChannel;
+import com.nansogong.model.PurchaseOrderStatus;
 import com.nansogong.model.PurchaseSupplier;
 import com.nansogong.repository.PurchaseOrderRepository;
 import com.nansogong.repository.PurchaseSupplierRepository;
@@ -377,6 +380,16 @@ public class PurchaseCheckoutService {
     public PurchaseCheckoutView view(Long storeId, Long purchaseOrderId) {
         return approvalService.latestPurchaseCheckout(storeId, purchaseOrderId)
                 .map(execution -> PurchaseCheckoutCommands.view(execution, itemNames(storeId, execution)))
+                .orElse(null);
+    }
+
+    /** 발주 목록용 주문서 상태만 (품목 이름은 읽지 않는다). 주문서를 만든 쇼핑몰 발주(BROWSER · REQUESTED)가 아니면 null. 매장 권한은 부르는 쪽이 확인했다 */
+    public String checkoutStateOf(Long storeId, PurchaseOrderSummaryResponse order) {
+        if (order.orderMethod() != PurchaseOrderChannel.BROWSER || order.status() != PurchaseOrderStatus.REQUESTED) {
+            return null;
+        }
+        return approvalService.latestPurchaseCheckout(storeId, order.id())
+                .map(execution -> PurchaseCheckoutCommands.view(execution, id -> null).state())
                 .orElse(null);
     }
 

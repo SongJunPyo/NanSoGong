@@ -139,7 +139,7 @@ Spring이 연결 문제 등으로 같은 `commandId`를 다시 보낼 수 있습
 | `status` | `errorCode` | `data` | 뜻 · Python이 할 일 |
 |---|---|---|---|
 | `SUCCEEDED` | `null` | 있음 | 처리 완료 |
-| `NEEDS_AUTH` | `AUTH_REQUIRED` · `SESSION_EXPIRED` | `null` | 로그인이 필요하다. **거래 불가가 아니다.** 사장님이 쇼핑몰을 다시 연결하면 이어 간다 |
+| `NEEDS_AUTH` | `AUTH_REQUIRED` · `SESSION_EXPIRED` | `null` | 로그인이 필요하다. **거래 불가가 아니다.** 작업은 기다리지 않고 끝난다. 사장님이 쇼핑몰을 다시 연결한 뒤 다시 시작한다 (재개하지 않는다, [AI 규칙 상태 저장 · 재개](../../docs/rules/ai.md#상태-저장--재개)) |
 | `FAILED` | `LOOKUP_ERROR` · `PRODUCT_NOT_FOUND` · `SCOPE_MISMATCH` · `EXPIRED` · `STEP_LIMIT` | `null` | 확실히 처리하지 못했고 주문서도 만들지 않았다. `SCOPE_MISMATCH`는 주문서의 금액 · 품목 · 옵션 · 판매자 · 도착일이 승인 범위와 달라 보내지 않은 것이다 (다시 승인받는다). `LOOKUP_ERROR`는 품절이 아니므로 나중에 다시 조회한다. `STEP_LIMIT`은 AI 조작이 행동 횟수 · 시간 상한을 넘겨 멈춘 것이다 |
 
 - **결과 불명(`UNKNOWN`)은 없습니다.** 실행기는 결제하지 않으므로, 응답이 끊겨도 돈이 나갔는지 모르는 경우가 없습니다. 주문서 만들기 응답이 끊기면 다시 만들면 됩니다 (이전 주문서는 만료된다).

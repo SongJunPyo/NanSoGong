@@ -79,6 +79,7 @@ class RecipeSuggestionLinkFlowTest {
                 .andExpect(jsonPath("$.items[0].suggestionId").value(draft))
                 .andExpect(jsonPath("$.items[0].source").value("OWNER"));       // 줄마다 출처는 지금은 항상 OWNER (#78)
         assertThat(openRows(latteId)).containsExactly(draft);
+        assertThat(statusOf(draft)).isEqualTo("ACKNOWLEDGED");                // 쓴 초안은 검토 대기에서 빠진다
         var versions = recipeService.versionsOf(storeId, latteId, Instant.EPOCH, Instant.now().plusSeconds(1));
         assertThat(versions).singleElement().satisfies(version -> {
             assertThat(version.suggestionId()).isEqualTo(draft);
@@ -133,9 +134,23 @@ class RecipeSuggestionLinkFlowTest {
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM recipe_item WHERE menu_id = ?", Long.class, latteId)).isEqualTo(before);
         assertThat(openRows(latteId)).containsExactly((Long) null);
+        assertThat(statusOf(mine)).isEqualTo("PENDING");                           // 저장하지 못했으면 상태도 그대로
+    }
+
+    @Test
+    void 대체된_옛_초안으로_저장하면_상태를_바꾸지_않는다() throws Exception {
+        Long old = suggestion(storeId, SuggestionType.MENU, "recipe-draft:menu:" + latteId, 1);
+        suggestionRepository.findById(old).orElseThrow().supersedeIfUndecided();   // 새 버전이 생겨 대체된 초안
+        save(latteId, old).andExpect(status().isOk());
+        assertThat(statusOf(old)).isEqualTo("SUPERSEDED");
     }
 
     // ---- 도우미 ----
+
+    private String statusOf(Long suggestionId) {
+        entityManager.flush();
+        return jdbc.queryForObject("SELECT status FROM suggestion WHERE suggestion_id = ?", String.class, suggestionId);
+    }
 
     private ResultActions save(Long menuId, Long suggestionId) throws Exception {
         boolean option = menuId.equals(shotId);

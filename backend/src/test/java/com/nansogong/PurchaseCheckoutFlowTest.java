@@ -36,6 +36,10 @@ class PurchaseCheckoutFlowTest extends PurchaseCheckoutTestBase {
         user(post(orders + "/" + queueId + "/checkouts")).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("REQUESTED"))
                 .andExpect(jsonPath("$.checkout.state").value("CREATING"));
+        // 발주 목록(발주 현황)에도 주문서 상태가 실린다 (결제 대기와 만드는 중을 나눠 보여 주려고)
+        user(get(orders + "?status=REQUESTED")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[?(@.id == %s)].checkoutState", queueId).value(org.hamcrest.Matchers.contains("CREATING")))
+                .andExpect(jsonPath("$.content[?(@.id == %s)].sendStatus", queueId).value(org.hamcrest.Matchers.contains((Object) null)));
 
         assertThat(EXECUTOR.received).hasSize(1);
         JsonNode command = JSON.readTree(EXECUTOR.received.get(0).body());

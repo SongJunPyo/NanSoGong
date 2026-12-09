@@ -8,6 +8,7 @@ import { won } from '@/lib/format'
 import { expiresText, openCheckout } from '@/features/purchase/checkout'
 import { checkoutStateText } from '@/features/purchase/suggestionModel'
 import { useAwaitingPayments, useCheckPayment, usePurchaseOrder } from '@/features/purchase/suggestionQueries'
+import { useAiSheetOpen } from '@/store/useAiJobNoticeStore'
 
 /**
  * 24-4 결제만 남았어요 (#466 · #408, #457 결정 10) — AI 가 만든 주문서 링크를 폰 기본 브라우저로 열어 쇼핑몰 화면에서 결제한다
@@ -23,6 +24,8 @@ export default function CheckoutPage() {
 
 function OneOrder({ orderId }) {
   const order = usePurchaseOrder(orderId)
+  // 이 화면이 주문서 상태를 바로 보여 주므로, 보고 있는 동안 다 만들어지면 AI 도우미가 따로 알리지 않는다
+  useAiSheetOpen(`CHECKOUT:${orderId}`, true)
   if (order.isPending) return <p role="status" className="py-10 text-center text-label text-ink-sub">주문서를 불러오고 있어요</p>
   if (order.isError) return <EmptyState kind="error" description={order.error.message} action={<Button onClick={() => order.refetch()}>다시 시도</Button>} />
   const checkout = order.data.checkout

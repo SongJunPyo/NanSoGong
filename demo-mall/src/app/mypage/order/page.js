@@ -1,10 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import PackShot from '@/components/PackShot';
 import { getProduct } from '@/data/products';
-import { useMall } from '@/lib/store';
+import { fetchOrders, useMall } from '@/lib/store';
 import { paymentLabel } from '@/lib/payment';
 import { formatDateTime, num } from '@/lib/format';
 import { isReadableOrder, orderAttrs, orderLineAttrs } from '@/lib/facts';
@@ -73,8 +73,27 @@ function OrderCard({ order }) {
 
 export default function OrderListPage() {
   const session = useMall((s) => s.session);
-  const all = useMall((s) => s.orders);
-  const orders = all.filter((o) => o.memberId === session);
+  const [loaded, setLoaded] = useState(null);   // { session, status, orders }
+
+  useEffect(() => {
+    if (!session) return undefined;
+    let alive = true;
+    fetchOrders().then((r) => alive && setLoaded({ session, status: r.status, orders: r.ok ? r.data.orders : [] }));
+    return () => {
+      alive = false;
+    };
+  }, [session]);
+
+  // 실행기(LIST_ORDERS)는 제목 "주문 내역"이 보이면 바로 카드를 읽는다. 목록을 받기 전에는 제목을 그리지 않는다
+  if (!loaded || loaded.session !== session) return <div className="min-h-[40vh]" />;
+  if (loaded.status !== 200) {
+    return (
+      <div className="py-24 text-center">
+        <p className="text-[15px] text-ink-2">주문 내역을 불러오지 못했어요. 잠시 후 다시 시도해주세요.</p>
+      </div>
+    );
+  }
+  const { orders } = loaded;
 
   return (
     <>

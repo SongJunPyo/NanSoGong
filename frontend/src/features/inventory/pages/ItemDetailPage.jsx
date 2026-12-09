@@ -8,10 +8,11 @@ import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
 import ReorderSettingSheet from '@/features/inventory/components/ReorderSettingSheet'
 import OrderRequestSheet from '@/features/purchase/components/OrderRequestSheet'
 import { useInventoryItem, useItemTransactions, usePurchaseSetting, useStockCounts, useStockSummary } from '@/features/inventory/queries'
-import { orderMethodOf, telHref, withRo } from '@/features/inventory/orderMethod'
+import { orderMethodOf } from '@/features/inventory/orderMethod'
+import { useOpenSuggestionByItem } from '@/features/purchase/suggestionQueries'
 import {
   COUNT_TYPE_LABEL, ITEM_TYPE_LABEL, STOCK_STATUS, TXN_TYPE_LABEL, UNIT_LABEL, policyAction, statusHint,
-  baseText, formatNumber, formatQty, formatStockTime, hasPack, signedQty, stockQtyParts, thresholdText,
+  baseText, formatNumber, formatQty, formatStockTime, hasPack, itemQtyText, signedQty, stockQtyParts, thresholdText,
 } from '@/features/inventory/display'
 import { won } from '@/lib/format'
 
@@ -19,6 +20,7 @@ const SUB = 'text-[#4B5563]'
 
 /**
  * 22 품목 상세 (UF-10 3 · UF-09 6) — 목록에서 뺀 숫자 · 최근 실사 · 장부 이력 · 실사 · 폐기 · 수정을 여기서
+ *   입고 예정(incomingQty): 승인한 주문 대기 · 보낸 발주에서 아직 도착하지 않은 양. 있으면 남은 양 아래에 한 줄 + [발주 현황 보기]
  *   품목 정보(단가 · 포장)는 GET /{id}, 재고 숫자 · 상태 · 기준은 재고 현황 목록의 그 품목 줄 (#178 정할 것 8)
  *   입고분(소비기한)별 목록은 서버가 관리하지 않아서 최근 실사 + 장부 이력으로 대신한다 (#178 정할 것 4)
  */
@@ -30,7 +32,8 @@ export default function ItemDetailPage() {
   // 기준 바꾸기 시트는 주소(?reorder=1)로도 연다: '하루 예상 사용량 넣기' 안내가 이 화면으로 보낸다
   const [searchParams, setSearchParams] = useSearchParams()
   const reorderOpen = searchParams.get('reorder') === '1'
-  const [ordering, setOrdering] = useState(false) // [발주 신청] 시트
+  const [ordering, setOrdering] = useState(false) // [발주 추천 받기] 시트
+  const openSuggestionId = useOpenSuggestionByItem().get(itemId) ?? null
   const setReorderOpen = (open) =>
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev)
@@ -96,11 +99,17 @@ export default function ItemDetailPage() {
           </Button>
         </ButtonRow>
       )}
-      {/* 재고 부족 알림이 이 화면으로 보낸다 (구현-3-8 알림 → 발주 추천). 재고 목록의 [발주 신청]과 같은 시트 */}
-      {data.active && status === 'SHORTAGE' && <Button onClick={() => setOrdering(true)}>발주 신청</Button>}
+      {/* 발주 입구 (#584). 재고 부족 알림이 이 화면으로 보낸다 (구현-3-8). 열린 추천이 있으면 [추천 보기], 부족하면 [발주 추천 받기]
+          부족할 때 진하게 강조하는 버튼은 이것 하나다. 주문으로 이어지는 결정은 추천안 화면(24-1)의 [승인] 하나 */}
+      {data.active && openSuggestionId !== null && (
+        <Button variant={status === 'SHORTAGE' ? 'primary' : 'outline'} to={`/orders/recommendation/${openSuggestionId}`}>
+          추천 보기
+        </Button>
+      )}
+      {data.active && openSuggestionId === null && status === 'SHORTAGE' && <Button onClick={() => setOrdering(true)}>발주 추천 받기</Button>}
       <OrderRequestSheet row={ordering ? row : null} onClose={() => setOrdering(false)} />
 
-      {data.active && <OrderMethodCard itemId={itemId} itemName={data.name} shortage={status === 'SHORTAGE'} />}
+      {data.active && <SupplierCard itemId={itemId} itemName={data.name} />}
 
       <Card tone="line">
         <H2>품목 정보 · 운영 기준</H2>
@@ -136,86 +145,51 @@ export default function ItemDetailPage() {
   )
 }
 
-const LINK_BTN = 'inline-flex h-[52px] w-full items-center justify-center rounded-button px-4 text-base font-bold transition active:scale-[.98]'
-
 /**
- * 주문 방법 (#189 · domain.md "거래처 · 품목 구매 설정" 10) — 부족하면 위에 강조해서 보여 준다
- *   단골 가게 → 전화 걸기 / 쇼핑몰 → 상품 열기 또는 검색 열기 / 연동 거래처 → 앱 주문 (준비 중) / 없음 → 공급처 정하기
- *   쇼핑몰 검색은 검색 화면을 열 뿐이다. 용량을 환산해 가장 싼 상품을 고르는 것은 발주 추천(#162 P3)에서
+ * 주로 사는 곳 (#584 · domain.md "거래처 · 품목 구매 설정" 10) — 주문 버튼이 아니라 설정 정보다
+ *   거래처 이름 · 연락처 · 쇼핑몰 상품 · [바꾸기]. 전화 · 문자는 단골 가게 추천을 승인한 뒤 연락 시트에만 둔다 (#423):
+ *   추천 없이 전화로 주문하면 기록이 안 남아 입고 예정에 들어가지 않고, 다음 날 같은 부족분이 또 추천된다
  */
-function OrderMethodCard({ itemId, itemName, shortage }) {
+function SupplierCard({ itemId, itemName }) {
   const setting = usePurchaseSetting(itemId)
   const editTo = `/inventory/items/${itemId}/edit`
   if (setting.isPending) return null
-  if (setting.isError) {
-    return (
-      <Card tone="line">
-        <H2>주문 방법</H2>
-        <p className="text-label text-danger">{setting.error.message}</p>
-      </Card>
-    )
-  }
-  const method = orderMethodOf(setting.data, itemName)
-  // 부족할 때 대표 행동은 위의 [발주 신청]이라 여기 버튼은 늘 연한 색. 부족 표시는 카드 테두리와 문구로 남는다
-  const primary = `${LINK_BTN} bg-woori-tint text-woori-deep`
+  const method = setting.isError ? null : orderMethodOf(setting.data, itemName)
 
   return (
-    <Card tone={shortage ? 'amber' : 'line'}>
-      <H2>주문 방법</H2>
-      {shortage && <P tone="ink">재고가 부족해요. 이렇게 주문해 보세요.</P>}
-
-      {method.kind === 'none' && (
-        <>
-          <P>주로 사는 곳을 정해 두면 부족할 때 주문 방법을 알려 드려요.</P>
-          <Button variant="outline" to={editTo}>
-            공급처 정하기
-          </Button>
-        </>
-      )}
-
-      {method.kind === 'store' && (
+    <Card tone="line">
+      <div className="flex items-center justify-between gap-2">
+        <H2>주로 사는 곳</H2>
+        {method && (
+          <Link to={editTo} className="inline-flex min-h-11 items-center rounded-lg px-2 text-label font-bold text-woori-deep hover:bg-woori-tint">
+            {method.kind === 'none' ? '정하기' : '바꾸기'}
+          </Link>
+        )}
+      </div>
+      {setting.isError && <p className="text-label text-danger">{setting.error.message}</p>}
+      {method?.kind === 'none' && <P>주로 사는 곳을 정해 두면 발주 추천이 그곳 기준으로 살 곳과 수량을 찾아요.</P>}
+      {method?.kind === 'store' && (
         <>
           <KV label="단골 가게" value={method.name} />
-          {method.phone ? (
-            <a href={telHref(method.phone)} className={primary}>
-              전화하기 · {method.phone}
+          <KV label="연락처" value={method.phone ?? '없음'} />
+        </>
+      )}
+      {(method?.kind === 'product' || method?.kind === 'search') && <KV label="쇼핑몰" value={method.shop} />}
+      {method?.kind === 'product' && (
+        <KV
+          label="상품"
+          value={
+            <a href={method.url} target="_blank" rel="noopener noreferrer" className="text-woori-deep underline underline-offset-4">
+              지정한 상품 보기
             </a>
-          ) : (
-            <>
-              <P>전화번호가 없어요.</P>
-              <Button variant="outline" to={editTo}>
-                전화번호 추가
-              </Button>
-            </>
-          )}
-        </>
+          }
+        />
       )}
-
-      {method.kind === 'product' && (
-        <>
-          <KV label="쇼핑몰" value={method.shop} />
-          <a href={method.url} target="_blank" rel="noopener noreferrer" className={primary}>
-            {method.shop}에서 상품 열기
-          </a>
-        </>
-      )}
-
-      {method.kind === 'search' && (
-        <>
-          <KV label="쇼핑몰" value={method.shop} />
-          {method.url ? (
-            <>
-              <a href={method.url} target="_blank" rel="noopener noreferrer" className={primary}>
-                {method.shop}에서 '{method.keyword}' 찾기
-              </a>
-              <P small>
-                {`'${method.keyword}'${withRo(method.keyword).slice(method.keyword.length)} 검색한 화면이 열려요. 용량을 비교해 가장 싼 상품을 골라 주는 기능은 발주 추천에서 준비 중이에요.`}
-              </P>
-            </>
-          ) : (
-            <P small>이 쇼핑몰은 검색 주소를 몰라요. 품목 수정에서 상품 주소를 넣어 주세요.</P>
-          )}
-        </>
+      {method?.kind === 'search' && <KV label="찾는 이름" value={method.keyword || '—'} />}
+      {method?.kind === 'store' && (
+        <P small>
+          전화 · 문자는 추천을 승인한 뒤 연락 화면에서 해요. 추천 없이 이미 전화로 주문했다면 [발주 추천 받기] → 승인 → [주문 결과 입력]으로 기록해야 입고 예정에 들어가요.
+        </P>
       )}
     </Card>
   )
@@ -274,11 +248,22 @@ function StockCard({ stock, row }) {
           <Button variant="text" to={policyAction(row).to}>{policyAction(row).label}</Button>
         </div>
       )}
+      {Number(row.incomingQty) > 0 && (
+        <div className="flex flex-wrap items-center gap-x-2">
+          <p className="text-label text-ink">
+            입고 예정 <span className="num font-bold">{itemQtyText(row.incomingQty, row)}</span>
+            <span className={`ml-1 text-[13px] ${SUB}`}>(남은 양에는 아직 안 들어가 있어요)</span>
+          </p>
+          <Button variant="text" full={false} to="/orders">
+            발주 현황 보기
+          </Button>
+        </div>
+      )}
       <p className={`text-[13px] ${SUB}`}>
         {baseText(row)}
         {row.lastChangedAt && ` · 마지막 변동 ${formatStockTime(row.lastChangedAt)}`}
       </p>
-      <StockLevelBar row={row} />
+      <StockLevelBar row={row} incomingLabel={false} />
     </Card>
   )
 }

@@ -1,6 +1,7 @@
 package com.nansogong.service;
 
 import com.nansogong.dto.AgentJobResponse;
+import com.nansogong.dto.AgentRunningJobResponse;
 import com.nansogong.dto.AgentSuggestionResponse;
 import com.nansogong.dto.CouponConditionRequest;
 import com.nansogong.dto.CouponEditRequest;
@@ -98,39 +99,71 @@ public class CouponSuggestService {
     // ---- 작업 시작 (화면, #151) ----
 
     /**
-     * 쿠폰 제안 업무 키 = coupon:store:{매장}:{가장 최근에 결정된(승인 · 반려) 쿠폰 제안 번호, 없으면 0}.
-     * 결정 전에는 키가 그대로라 버튼을 두 번 눌러도 진행 중인 작업 하나, 다시 추천받으면 같은 업무의 새 버전(옛 버전은 대체됨)이다.
-     * 승인 · 반려하면 다음 추천은 새 키 → 승인 쿠폰(coupon.workflow_key, 전역 UNIQUE)과 겹치지 않는다
+     * 새 쿠폰 추천의 업무 키 = coupon:store:{매장}:{AI 가 새로 만든(AI_GENERATED) 가장 최근 쿠폰 제안 번호, 없으면 0}.
+     * - 새 추천 작업만 AI_GENERATED 를 저장하고, 새 추천 작업은 같은 키라 하나만 돈다 → 도는 동안 키가 그대로다.
+     *   다시 추천 · 직접 수정 버전이 그사이 저장돼도 키가 바뀌지 않아 두 번 눌러도 · 진행 중 조회도 그 작업 하나다
+     * - 작업이 제안을 저장하면 다음 새 추천은 새 키 → 기존 추천을 대체하지 않고 따로 쌓인다. 같은 업무의 새 버전은 다시 추천 · 직접 수정만 만든다
+     * - 이 키의 업무에는 아직 제안이 없다 (업무의 첫 버전은 새 추천이 만들고, 그 번호는 늘 키의 번호보다 크다)
+     *   → 승인 쿠폰(coupon.workflow_key, 전역 UNIQUE)과 겹치지 않는다
+     * 단, 가장 최근 새 추천이 아직 사전 점검 보류(NEEDS_FIX · PRECHECK, 조건 없음)면 그 업무 키를 그대로 쓴다:
+     * 설정 · 원가를 채우기 전에 여러 번 눌러도 빈 보류 추천이 쌓이지 않고 새 결과가 대체한다
      */
-    static String workflowKey(Long storeId, Long lastDecidedSuggestionId) {
-        return "coupon:store:" + storeId + ":" + (lastDecidedSuggestionId == null ? 0 : lastDecidedSuggestionId);
+    static String workflowKey(Long storeId, Long latestSuggestionId) {
+        return "coupon:store:" + storeId + ":" + (latestSuggestionId == null ? 0 : latestSuggestionId);
+    }
+
+    private String newSuggestionKey(Long storeId) {
+        return agentSuggestionService.latestAiGenerated(storeId, SuggestionType.COUPON)
+                .map(latest -> isPrecheckHold(latest) ? latest.workflowKey() : workflowKey(storeId, latest.suggestionId()))
+                .orElse(workflowKey(storeId, null));
+    }
+
+    /** 사전 점검 보류 (조건 없음). 결정 전 상태라 그 업무의 최신 버전이다 (새 버전이 저장되면 대체됨이 된다) */
+    private static boolean isPrecheckHold(AgentSuggestionResponse suggestion) {
+        return suggestion.status() == SuggestionStatus.NEEDS_FIX && suggestion.evidence() != null
+                && "PRECHECK".equals(suggestion.evidence().get("stage"));
     }
 
     /**
-     * 쿠폰 제안 작업 시작. 같은 업무가 진행 중이면 새로 만들지 않고 그 작업을 돌려준다 (created = false).
+     * 쿠폰 제안 작업 시작. 새 추천 작업이 진행 중이면 새로 만들지 않고 그 작업을 돌려준다 (created = false).
      * 설정 · 원가 · 판매가 부족해도 시작한다 — 사전 점검 보류(NEEDS_FIX)로 사유를 보여 준다.
      * Python 호출이 있어 트랜잭션을 걸지 않는다 (작업 행은 AgentJobStartService 가 따로 커밋한다). 작업 입력은 지금 빈 객체 (계약 README)
      */
     public AgentJobStartService.Started start(Long memberId, Long storeId) {
         storeService.checkOwner(memberId, storeId);
-        String key = workflowKey(storeId, agentSuggestionService.latestDecidedId(storeId, SuggestionType.COUPON).orElse(null));
-        return agentJobStartService.start(storeId, memberId, AgentJobType.COUPON_SUGGEST, key, Map.of(), Map.of());
+        return agentJobStartService.start(storeId, memberId, AgentJobType.COUPON_SUGGEST, newSuggestionKey(storeId), Map.of(), Map.of());
+    }
+
+    /**
+     * 진행 중인 쿠폰 제안 작업 (#573). 없으면 runningJob = null.
+     * - suggestionId 가 없으면 새 추천 작업 (시작과 같은 업무 키): 쿠폰 생성 화면을 다시 열었을 때 진행을 이어서 보여 준다
+     * - suggestionId 가 있으면 그 추천의 업무로 도는 작업 (다시 추천): 추천 화면이 진행을 보여 주고 직접 수정 버튼을 끄는 데 쓴다.
+     *   없거나 다른 매장 · 쿠폰이 아닌 제안은 404
+     */
+    public AgentRunningJobResponse running(Long memberId, Long storeId, Long suggestionId) {
+        storeService.checkOwner(memberId, storeId);
+        String key;
+        if (suggestionId == null) {
+            key = newSuggestionKey(storeId);
+        } else {
+            AgentSuggestionResponse suggestion = agentSuggestionService.get(memberId, storeId, suggestionId);
+            if (suggestion.suggestionType() != SuggestionType.COUPON) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "쿠폰 추천을 찾을 수 없어요");
+            }
+            key = suggestion.workflowKey();
+        }
+        return new AgentRunningJobResponse(agentJobStartService.findRunning(storeId, AgentJobType.COUPON_SUGGEST, key).orElse(null));
     }
 
     /**
      * 쿠폰 추천안 재생성 (구현-2-7 ②, #195). "이렇게 바꿔서 다시 추천해 줘" 요청 문구와 기준 제안으로 같은 업무 키의 AI 작업을 시작한다.
      * - 기준 제안: 그 업무의 최신 버전 · 검토 대기 · 보완 필요 · 보류 (AgentSuggestionService.checkRegenerable)
-     * - 지금 쿠폰 업무 키(마지막 결정 이후)의 제안이어야 한다. 결정 전 옛 업무의 제안이면 409
      * - 작업 입력 · request_params = { baseSuggestionId, request }
      * - 같은 업무 키로 AI 작업이 진행 중이면 409 (그 작업을 돌려주면 요청 문구가 어디에도 남지 않는다, #255 리뷰. 직접 수정과 같음)
      */
     public AgentJobResponse regenerate(Long memberId, Long storeId, Long suggestionId, String request) {
         storeService.checkOwner(memberId, storeId);
         String key = agentSuggestionService.checkRegenerable(storeId, suggestionId, SuggestionType.COUPON);
-        String current = workflowKey(storeId, agentSuggestionService.latestDecidedId(storeId, SuggestionType.COUPON).orElse(null));
-        if (!key.equals(current)) {
-            throw new CouponException(HttpStatus.CONFLICT, "COUPON_SUGGESTION_NOT_REGENERABLE", "이미 끝난 추천 흐름의 추천안이에요. 새로 추천받아 주세요");
-        }
         Map<String, Object> input = Map.of("baseSuggestionId", suggestionId, "request", request.strip());
         // 진행 중인 작업이 있으면 start 가 새로 만들지 않고 그 작업을 돌려준다 (동시 요청 포함) → 요청 문구를 버리지 않게 409
         AgentJobStartService.Started started = agentJobStartService.start(storeId, memberId, AgentJobType.COUPON_SUGGEST, key, input, input);
