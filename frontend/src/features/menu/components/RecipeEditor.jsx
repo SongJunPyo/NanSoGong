@@ -43,7 +43,7 @@ export default function RecipeEditor({ rows, onChange, delta = false }) {
                   const item = list.find((entry) => String(entry.id) === event.target.value)
                   update(index, item ? { itemId: item.id, name: item.name, unit: item.unit, note: draftUnitNote(row, item) } : { itemId: null })
                 }} className={inputClass}>
-                  <option value="">{row.itemId == null && row.name ? `'${row.name}' · 품목을 골라 주세요` : '품목 선택'}</option>
+                  <option value="">{row.itemId == null && row.name ? `'${row.name}'` : '품목 선택'}</option>
                   {!known && row.itemId != null && <option value={row.itemId}>{row.name}{inactive ? ' (사용 중지된 품목)' : ''}</option>}
                   {list.map((item) => <option key={item.id} value={item.id}>{item.name} ({unitLabel(item.unit)})</option>)}
                 </select>
