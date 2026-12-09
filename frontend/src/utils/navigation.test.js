@@ -60,9 +60,9 @@ const routePaths = [
   '/promotions', '/promotions/:id', '/promotions/:id/edit', '/promotions/coupons/:id',
   '/inventory', '/inventory/items/:id/edit', '/inventory/items/:id', '/inventory/adjust', '/inventory/adjust/discard',
   '/orders/recommendation', '/orders/recommendation/:suggestionId', '/orders/recommendation/jobs/:jobId',
-  '/orders/queue', '/orders/checkout', '/orders', '/orders/:id', '/orders/:id/direct', '/receiving', '/corrections/new',
+  '/orders/queue', '/orders/checkout', '/orders', '/orders/:id', '/orders/:id/direct', '/receiving', '/corrections/new', '/corrections/:id',
   '/menu', '/menu/:id/edit', '/sales', '/sales/weekly-analysis', '/sales/costs', '/sales/costs/:expenseId/edit',
-  '/finance', '/benefits', '/benefits/performance', '/settings', '/settings/integrations', '/settings/integrations/malls',
+  '/finance', '/finance/funds', '/finance/funds/calendar', '/benefits', '/benefits/performance', '/settings', '/settings/integrations', '/settings/integrations/malls',
   '/settings/integrations/malls/:mallKey/callback',
 ]
 
@@ -78,6 +78,7 @@ test('화면 구조상 한 단계 위 화면을 찾는다', () => {
     '/sales/costs/9/edit': '/sales/costs',
     '/settings/integrations/malls/coupang/callback': '/settings/integrations/malls',
     '/onboarding/connect/auth': '/onboarding/connect',
+    '/finance/funds/calendar': '/finance/funds',
   }
   for (const [path, parent] of Object.entries(cases)) assert.equal(parentPath(path, routePaths), parent, path)
 })
@@ -97,6 +98,29 @@ test('같은 화면의 두 주소는 하단 탭 주소로, 주소로 알 수 없
   assert.equal(parentPath('/orders/checkout', routePaths), '/orders/queue')
   assert.equal(parentPath('/receiving', routePaths), '/orders')
   assert.equal(parentPath('/corrections/new', routePaths), '/receiving')
+  assert.equal(parentPath('/corrections/c1', routePaths), '/receiving')
+})
+
+test('정정 요청을 마치고 진행 화면에 오면 ← 는 작성 화면이 아니라 입고 확인으로', () => {
+  const at = (key, pathname) => ({ key, pathname })
+  rememberScreen('POP', at('r3', '/receiving'), at('r3', '/receiving'), routePaths)
+  rememberScreen('PUSH', at('r3', '/receiving'), at('n3', '/corrections/new'), routePaths)
+  rememberScreen('PUSH', at('n3', '/corrections/new'), at('c3', '/corrections/c1'), routePaths)
+  assert.equal(backTargetFor('c3'), '/receiving')
+  // 입고 확인에서 바로 들어왔으면 기록을 되돌린다
+  rememberScreen('POP', at('r4', '/receiving'), at('r4', '/receiving'), routePaths)
+  rememberScreen('PUSH', at('r4', '/receiving'), at('c4', '/corrections/c1'), routePaths)
+  assert.equal(backTargetFor('c4'), -1)
+})
+
+test('자금 흐름 캘린더의 ← 는 자금에서 왔으면 기록을 되돌리고, 다른 곳에서 왔으면 자금으로', () => {
+  const at = (key, pathname) => ({ key, pathname })
+  rememberScreen('POP', at('f5', '/finance/funds'), at('f5', '/finance/funds'), routePaths)
+  rememberScreen('PUSH', at('f5', '/finance/funds'), at('k5', '/finance/funds/calendar'), routePaths)
+  assert.equal(backTargetFor('k5'), -1)
+  rememberScreen('POP', at('h6', '/'), at('h6', '/'), routePaths)
+  rememberScreen('PUSH', at('h6', '/'), at('k6', '/finance/funds/calendar'), routePaths)
+  assert.equal(backTargetFor('k6'), '/finance/funds')
 })
 
 test('첫 단계 화면 · 없는 주소는 위 화면이 없다', () => {

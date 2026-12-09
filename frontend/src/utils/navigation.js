@@ -6,6 +6,7 @@ const PARENT_OVERRIDES = {
   '/orders/checkout': '/orders/queue',
   '/receiving': '/orders',
   '/corrections/new': '/receiving',
+  '/corrections/:id': '/receiving', // 정정 요청을 마친 뒤 ← 가 작성 화면으로 돌아가지 않게
   '/promotions/coupons/:id': '/benefits/performance',
 }
 // 같은 화면을 여는 두 주소: 하단 탭이 쓰는 주소로 맞춘다
