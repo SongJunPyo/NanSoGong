@@ -127,7 +127,10 @@ public class InventoryItemService {
         log.info("품목 사용 중지 storeId={} itemId={}", storeId, itemId);
     }
 
-    /** 다시 사용. 그사이 같은 이름의 사용 중 품목을 새로 만들었으면 409. 이미 사용 중인 품목이면 그대로 둔다 */
+    /**
+     * 다시 사용. 그사이 같은 이름의 사용 중 품목을 새로 만들었으면 409. 이미 사용 중인 품목이면 그대로 둔다.
+     * 중지한 동안 운영 기준은 중지 당시 값 그대로라 커밋 뒤 매장 기준을 다시 계산한다 (10분 회차는 기준이 있는 품목을 건너뛴다)
+     */
     @Transactional
     public void reactivate(Long memberId, Long storeId, Long itemId) {
         storeService.checkOwner(memberId, storeId);
@@ -139,6 +142,7 @@ public class InventoryItemService {
             throw duplicateName(item.getName());
         }
         item.reactivate();
+        inventoryPolicyService.getObject().refreshAfterCommit(storeId);
         log.info("품목 다시 사용 storeId={} itemId={}", storeId, itemId);
     }
 

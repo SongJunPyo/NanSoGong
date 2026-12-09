@@ -57,7 +57,7 @@ import java.util.stream.Collectors;
  * 같은 입력이면 같은 기준이 나온다 (근거의 calculatedAt 만 다르다).
  * 언제 계산하나 (domain.md 재고 계산 17):
  *   - 매일 04:30 · 서버 시작 때 매장 전체 (InventoryPolicyJob)
- *   - 품목 등록 · 주문 방법(주 거래처) 저장 · 거래처 배송 기간 수정 · 메뉴 레시피 저장 · 부족 기준 설정 직후 그 매장 전체 ({@link #refreshAfterCommit})
+ *   - 품목 등록 · 사용 중지 품목 다시 사용 · 주문 방법(주 거래처) 저장 · 거래처 배송 기간 수정 · 메뉴 레시피 저장 · 부족 기준 설정 직후 그 매장 전체 ({@link #refreshAfterCommit})
  *   - 10분마다 아직 기준이 없고 다시 계산하면 바뀔 수 있는 품목만 그 품목만 잠가서 (InventoryStockAlertJob → {@link #refreshUncalculated}):
  *     저장 뒤 계산이 실패한 품목 · 레시피가 새로 생긴 품목 · 하루 예상 사용량이 생긴 품목을 잡는다
  */
