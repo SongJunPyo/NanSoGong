@@ -22,21 +22,21 @@ prod 서버에는 CodeDeploy 가 배포할 때마다 이 폴더를 함께 깔아
 - **여러 번 실행해도 결과가 같게** 씁니다 (리허설 중 다시 넣을 수 있게)
   - 고정 ID 를 쓰고 `INSERT ... ON CONFLICT (id) DO NOTHING`
   - 또는 파일 맨 위에서 데모 매장의 데이터를 지우고 다시 넣기 (`DELETE FROM ... WHERE store_id = 1`)
-- 데모 대상은 `member.login_id`가 `demo-office` · `demo-office2` ~ `demo-office5`인 계정 5개와 그 매장이다. 다섯 매장은 모두 같은 모닝컵이다 (심사위원마다 계정 하나). `00_reset.sql`은 이 다섯 계정과 예전 데모 계정(`demo-campus` · `demo-home`)의 데이터만 지운다.
-- 🚨 **`demo-office` 의 매장 번호는 1, 기본 메뉴 번호는 1 ~ 8 로 고정합니다** (`10_account_store.sql` · `30_menu_recipe.sql`, #348). 수요 예측 모델(`lgbm-v2`)이 매장 · 메뉴 번호를 피처로 쓰고, 학습 때 본 모닝컵 번호가 이것이기 때문입니다 (`ai/models/lgbm-v2/meta.json`). 번호가 다르면 모델 대신 같은 요일 평균(`BASELINE`)으로 예측합니다. 나머지 4개 매장과 그 메뉴는 자동 번호라 `BASELINE` 으로 예측한다.
+- 데모 대상은 `member.login_id`가 `demo-office` · `demo-office2` ~ `demo-office5`인 계정 5개와 그 매장이다. 다섯 매장은 모두 같은 모닝컵이다 (심사위원마다 계정 하나). `00_reset.sql`은 이 다섯 계정과 예전 데모 계정(`demo-campus` · `demo-home` · `demo-park` · `demo-station`)의 데이터만 지운다.
+- 🚨 **매장 번호는 `demo-office` ~ `demo-office5` = 1 ~ 5, 기본 메뉴 번호는 매장마다 8개씩 1 ~ 40 으로 고정합니다** (`10_account_store.sql` · `30_menu_recipe.sql`, #348). 수요 예측 모델(`lgbm-v2`)이 매장 · 메뉴 번호를 피처로 쓰고, 학습 때 본 모닝컵 번호가 이것이기 때문입니다 (`ai/models/lgbm-v2/meta.json`). 번호가 다르면 모델 대신 같은 요일 평균(`BASELINE`)으로 예측합니다.
   - 🚨 그 번호를 데모가 아닌 행이 쓰고 있는 DB에서는 `10_account_store.sql` · `30_menu_recipe.sql` 이 실패하고 `load.sh` 가 **거기서 멈춥니다**. 그때는 `00_reset.sql` 이 이미 데모 데이터를 지운 뒤라 **데모 데이터가 모두 없는 상태**가 됩니다. `00_reset.sql`을 실행하기 전에 아래 두 쿼리가 **모두 0줄**인지 확인한다. 결과가 있으면 적재를 멈추고, 기존 매장·메뉴 정리 또는 현재 번호로 모델 재학습 중 어느 쪽으로 진행할지 팀과 결정한다.
 
     ```sql
-    SELECT store_id FROM store WHERE store_id = 1
+    SELECT store_id FROM store WHERE store_id <= 5
       AND member_id NOT IN (
         SELECT member_id FROM member
-        WHERE login_id IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5', 'demo-campus', 'demo-home')
+        WHERE login_id IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5', 'demo-campus', 'demo-home', 'demo-park', 'demo-station')
       );
 
-    SELECT menu_id FROM menu WHERE menu_id <= 8
+    SELECT menu_id FROM menu WHERE menu_id <= 40
       AND store_id NOT IN (
         SELECT s.store_id FROM store s JOIN member m ON m.member_id = s.member_id
-        WHERE m.login_id IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5', 'demo-campus', 'demo-home')
+        WHERE m.login_id IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5', 'demo-campus', 'demo-home', 'demo-park', 'demo-station')
       );
     ```
 

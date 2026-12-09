@@ -9,7 +9,7 @@ FROM (VALUES ('A', 'demo-office'), ('A', 'demo-office2'), ('A', 'demo-office3'),
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id
 JOIN integration i ON i.store_id = s.store_id AND i.provider = 'TOSS_PLACE';
 
--- ord = 적은 순서. demo-office 의 기본 메뉴 번호(menu_id)를 이 순서대로 1 ~ 8 로 고정한다 (아래 INSERT)
+-- ord = 적은 순서. 기본 메뉴 번호(menu_id)를 매장 번호 · 이 순서로 고정한다 (아래 INSERT)
 CREATE TEMP TABLE demo_menu (code text, pos_code text, name text, category text, price numeric, spec text, parent_name text, ord serial);
 INSERT INTO demo_menu (code, pos_code, name, category, price, spec, parent_name) VALUES
 ('A', 'M001', '아메리카노',     '커피',     4000, NULL,   NULL),
@@ -26,15 +26,12 @@ INSERT INTO demo_menu (code, pos_code, name, category, price, spec, parent_name)
 --   지금 메뉴 8개는 모두 3년 전부터 판다 (신메뉴를 더하면 여기에 넣는다)
 CREATE TEMP TABLE demo_launch (code text, name text, days_ago int);
 
--- 🚨 demo-office 의 기본 메뉴 번호는 1 ~ 8 로 고정한다: 수요 예측 모델(lgbm-v2)이 메뉴 번호를 피처로 쓰고,
---    학습 때 본 모닝컵 번호가 1 ~ 8 이다 (ai/models/lgbm-v2/meta.json). 나머지 4개 매장 · 옵션 메뉴는 자동 번호
-SELECT setval(pg_get_serial_sequence('menu', 'menu_id'),
-              GREATEST((SELECT max(menu_id) FROM menu),
-                       COALESCE(pg_sequence_last_value(pg_get_serial_sequence('menu', 'menu_id')::regclass), 0), 8));
+-- 🚨 기본 메뉴 번호는 (매장 번호 − 1) × 8 + 순서로 고정한다: 1번 매장 1 ~ 8, 2번 9 ~ 16, … 5번 33 ~ 40
+--    수요 예측 모델(lgbm-v2)이 메뉴 번호를 피처로 쓰고, 학습 때 본 번호가 이것이다 (ai/models/lgbm-v2/meta.json). 옵션 메뉴는 자동 번호
+--    기본 메뉴를 더하면 매장마다 칸 수(8)도 함께 바꾸고 모델을 다시 학습한다
 INSERT INTO menu (menu_id, store_id, name, category, price, spec, sale_status, source, menu_type, parent_menu_id, created_at, updated_at)
 OVERRIDING SYSTEM VALUE
-SELECT CASE WHEN d.proto THEN row_number() OVER (PARTITION BY d.store_id ORDER BY x.ord)
-            ELSE nextval(pg_get_serial_sequence('menu', 'menu_id')) END, d.store_id, x.name, x.category, x.price, x.spec, 'ON_SALE', 'POS', 'MENU', NULL,
+SELECT (d.store_id - 1) * 8 + row_number() OVER (PARTITION BY d.store_id ORDER BY x.ord), d.store_id, x.name, x.category, x.price, x.spec, 'ON_SALE', 'POS', 'MENU', NULL,
        current_date - COALESCE(l.days_ago, 1096), now()
 FROM demo_menu x JOIN demo_s d ON d.code = x.code
 LEFT JOIN demo_launch l ON l.code = x.code AND l.name = x.name
