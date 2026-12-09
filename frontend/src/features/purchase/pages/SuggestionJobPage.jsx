@@ -25,6 +25,7 @@ export default function SuggestionJobPage() {
   const item = params.get('item')
   const alt = params.get('alt')
   const base = params.get('base')
+  const fail = jobFailText(view.errorCode, { alternatives: Boolean(alt), regenerated: Boolean(base) })
   // 이 화면이 결과로 바로 넘어가므로, 보고 있는 동안 끝나면 AI 도우미가 따로 알리지 않는다
   useAiSheetOpen(`PURCHASE:${jobId}`, true)
   const { memberId, storeId } = useStoreScope()
@@ -62,15 +63,20 @@ export default function SuggestionJobPage() {
       ) : (
         <EmptyState
           kind="error"
-          {...jobFailText(view.errorCode, { alternatives: Boolean(alt), regenerated: Boolean(base) })}
+          title={fail.title}
+          description={fail.description}
           action={
-            alt ? (
-              <Button onClick={() => navigate(`/orders/recommendation/${alt}`, { replace: true, state: list.state })}>주 거래처 추천으로</Button>
-            ) : base ? (
-              <Button onClick={() => navigate(`/orders/recommendation/${base}`, { replace: true, state: list.state })}>원래 추천으로</Button>
-            ) : (
-              <Button to="/inventory">재고로 가기</Button>
-            )
+            // 쇼핑몰 로그인이 풀렸으면 다시 연결을 먼저 권하고, 돌아갈 곳은 그 아래에 둔다
+            <div className="flex flex-col gap-2">
+              {fail.reconnect && <Button to="/settings/integrations/malls">쇼핑몰 다시 연결</Button>}
+              {alt ? (
+                <Button variant={fail.reconnect ? 'outline' : 'primary'} onClick={() => navigate(`/orders/recommendation/${alt}`, { replace: true, state: list.state })}>주 거래처 추천으로</Button>
+              ) : base ? (
+                <Button variant={fail.reconnect ? 'outline' : 'primary'} onClick={() => navigate(`/orders/recommendation/${base}`, { replace: true, state: list.state })}>원래 추천으로</Button>
+              ) : (
+                <Button variant={fail.reconnect ? 'outline' : 'primary'} to="/inventory">재고로 가기</Button>
+              )}
+            </div>
           }
         />
       )}

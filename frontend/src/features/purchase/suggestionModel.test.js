@@ -62,6 +62,13 @@ test('작업 진행 → 화면 상태', () => {
   // 다시 추천받기 실패: [발주 추천 받기]는 같은 옛 추천을 주므로 원래 추천으로 돌려보낸다
   assert.equal(jobFailText('GENERATION_FAILED', { regenerated: true }).title, '새로 살 수 있는 후보를 찾지 못했어요')
   assert.match(jobFailText('TIMED_OUT', { regenerated: true }).description, /^원래 추천은 그대로 있어요\./)
+  // 조회 중단은 원인별로: 로그인 필요는 다시 연결 버튼, 조회 오류는 잠시 뒤 다시 (못 찾았다고 하지 않는다)
+  assert.equal(jobFailText('MALL_AUTH_REQUIRED').reconnect, true)
+  assert.match(jobFailText('MALL_AUTH_REQUIRED', { alternatives: true }).description, /^주 거래처 추천은 그대로 있어요\. 쇼핑몰 연결 화면에서 \[다시 연결\]/)
+  assert.match(jobFailText('MALL_AUTH_REQUIRED', { regenerated: true }).description, /^원래 추천은 그대로 있어요\./)
+  assert.equal(jobFailText('LOOKUP_FAILED', { alternatives: true }).title, '쇼핑몰 상품을 불러오지 못해 멈췄어요')
+  assert.equal(jobFailText('LOOKUP_FAILED').reconnect, undefined)
+  for (const code of ['MALL_AUTH_REQUIRED', 'LOOKUP_FAILED']) assert.doesNotMatch(jobFailText(code).title, /찾지 못했어요/)
 })
 
 test('후보 카드: 쇼핑몰 이름 · 금액 · 대안 사유', () => {

@@ -43,7 +43,10 @@ class JobErrorCode(StrEnum):
     """작업 실패 코드 (Spring ai_job.error_code 로 보고된다)."""
 
     VALIDATION_FAILED = "VALIDATION_FAILED"     # 수정 한도까지 고쳐도 Spring 검증 실패
-    GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 결과를 주지 못함. 발주 제안은 조회 중단 · 넣을 품목 없음도
+    GENERATION_FAILED = "GENERATION_FAILED"     # LLM 이 형식에 맞는 결과를 주지 못함. 발주 제안은 넣을 후보 없음도
+    # 발주 제안(PURCHASE_SUGGEST): 상품 조회가 멈춤. 후보 없음(GENERATION_FAILED)과 나눠 화면이 원인별로 안내한다
+    MALL_AUTH_REQUIRED = "MALL_AUTH_REQUIRED"   # 쇼핑몰 로그인 필요 · 세션 만료 (쇼핑몰 다시 연결 안내)
+    LOOKUP_FAILED = "LOOKUP_FAILED"             # 쇼핑몰 조회 오류 (잠시 뒤 다시)
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"     # 신메뉴 추천에 필요한 매장 품목이 부족함 (품목 등록 안내)
     FOCUS_OFF_TOPIC = "FOCUS_OFF_TOPIC"         # 신메뉴: 사장님 조건이 카페 메뉴와 관계없음 (조건을 다시 적게 안내)
     FOCUS_UNKNOWN_ITEM = "FOCUS_UNKNOWN_ITEM"   # 신메뉴: 사장님 조건의 핵심 재료를 알 수 없음 (품목 등록 · 다시 적기 안내)
