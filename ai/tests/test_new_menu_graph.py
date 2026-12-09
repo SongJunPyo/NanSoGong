@@ -207,6 +207,27 @@ def test_stock_direction_still_stops_on_off_topic_request():
     assert spring.trend_requests == [] and spring.saved == []
 
 
+def test_stock_direction_stops_when_selected_items_cannot_make_one_menu():
+    # 예: 음료 종류에 식빵을 고름. 고른 재료는 모두 넣어야 해서 다시 써도 억지 조합만 나온다
+    spring = FakeSpring([], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT.model_copy(update={"selected_items_fit": False})])
+
+    result = run_with(spring, writer, focus=None, direction="STOCK", menu_group="DRINK", item_ids=[1, 2])
+
+    assert result["outcome"] == RecipeOutcome.SELECTED_ITEMS_MISMATCH
+    assert spring.validated == [] and spring.saved == []      # 검증 · 저장 없이 끝낸다
+
+
+def test_selected_items_fit_is_ignored_without_selected_items():
+    spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT.model_copy(update={"selected_items_fit": False})])
+
+    result = run_with(spring, writer, focus=None, direction="TREND", menu_group="DRINK", keyword="뱅쇼")
+
+    assert result["outcome"] == RecipeOutcome.SAVED
+    assert "selectedItemsFit" not in spring.saved[0].payload  # 판단 칸은 제안에 저장하지 않는다
+
+
 def test_trend_direction_puts_chosen_keyword_first():
     spring = FakeSpring([VALID], context=ENOUGH_CONTEXT)
     writer = FakeWriter([NEW_MENU_DRAFT], keywords=["뱅쇼", "두바이 쫀득쿠키", "유자차"])

@@ -153,6 +153,18 @@ def test_new_menu_job_fails_once_when_selected_item_is_no_longer_in_use(registry
     assert (last.status, last.error_code) == (ReportStatus.FAILED, "SELECTED_ITEM_UNAVAILABLE")
 
 
+def test_new_menu_job_fails_once_when_selected_items_cannot_make_one_menu(registry, checkpointer):
+    spring = FakeSpring([], context=ENOUGH_CONTEXT)
+    writer = FakeWriter([NEW_MENU_DRAFT.model_copy(update={"selected_items_fit": False})])
+
+    job = run_new_menu_job(registry, checkpointer, spring, writer,
+                           {"direction": "STOCK", "menuGroup": "DRINK", "itemIds": [1, 2]})
+
+    assert job.status == JobStatus.FAILED and job.error_code == JobErrorCode.SELECTED_ITEMS_MISMATCH
+    assert job.attempts == 1 and spring.saved == []
+    assert spring.reports[-1][1].error_code == "SELECTED_ITEMS_MISMATCH"
+
+
 def run_coupon_job(registry, checkpointer, spring, writer):
     """쿠폰 제안 작업을 접수(입력은 빈 객체) → 워커 한 번 실행."""
     registry.accept(JobAccept(job_id=1, job_type=JobType.COUPON_SUGGEST, workflow_key="coupon:store:1:0", input={}))

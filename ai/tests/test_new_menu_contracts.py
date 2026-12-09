@@ -39,8 +39,8 @@ def load(name: str) -> dict:
 
 
 def json_names(model) -> set[str]:
-    """모델 칸의 JSON 이름(camelCase) 목록."""
-    return {field.alias or name for name, field in model.model_fields.items()}
+    """모델 칸의 JSON 이름(camelCase) 목록. 저장하지 않는 칸(exclude, 예: 신메뉴 selectedItemsFit)은 뺀다."""
+    return {field.alias or name for name, field in model.model_fields.items() if not field.exclude}
 
 
 def test_job_input_has_same_fields_as_python_model():

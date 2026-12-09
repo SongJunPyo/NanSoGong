@@ -11,6 +11,7 @@
            └→ generate_draft ←────────────────────────┘
                    │ ─(옵션: 맥락에 기본 메뉴 없음)─────────────────────→ END  BASE_MENU_NOT_FOUND
                    │ ─(신메뉴: 사장님 조건이 있는데 모델이 첫 초안 거절)→ END  FOCUS_OFF_TOPIC
+                   │ ─(신메뉴: 고른 재료로 한 메뉴를 만들 수 없다고 답함)→ END  SELECTED_ITEMS_MISMATCH
                    │ ─(초안 형식 오류)─────────────────────────────────→ END  GENERATION_FAILED
                    └→ validate ─(통과)───────────────────→ save → END  SAVED
                                  ↑   ├─(실패, 수정 2회 미만)→ revise ┐
@@ -81,7 +82,7 @@ PHONE_DIGITS = 7                                # 신메뉴: 숫자가 이만큼
 REASON_MAX_LENGTH = 500                         # 신메뉴: 추천 이유가 이보다 길면 자른다 (길다고 작업을 실패시키지 않는다)
 KST = timezone(timedelta(hours=9))              # 신메뉴 기준 날짜용. 한국은 서머타임이 없어 고정 +9 로 충분하다
 ENTRY_NODE = "load_context"                     # 처음 실행하는 노드 (작업 실행기가 첫 진행 보고에 쓴다)
-GRAPH_VERSION = "recipe-draft/20"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려 / 16: 조건 판단 거절은 FOCUS_OFF_TOPIC, 조건 판단 문구 범위 조정 / 17: 신메뉴 프롬프트 사장님 요청 중심 재구성 (방향별 규칙 · 조건 글 감싸기 · 초안 거절) / 18: 검색어 선정에 고른 키워드 전달 (비슷한 범위 · 한 자리 비우기) / 19: 추천 이유에 추천 과정을 쓰지 않음, 고른 키워드와 같은 계열 검색어 (실제 Claude 확인 반영) / 20: 알 수 없는 단어는 사장님 조건에 적힌 것만 센다
+GRAPH_VERSION = "recipe-draft/21"             # 2: 초안 사용량 칸 qty → quantity (#35 계약) / 3: jobId 숫자 (Spring ai_job_id) / 4: 신메뉴 모드 / 5: 매장 재료 필수 · 기준 날짜 고정 / 6: 신메뉴 전용 맥락 / 7: 신메뉴 분류 · 추천 이유 · 검색어, 판매 분석 프롬프트 / 8: 신메뉴 트렌드 조회 · 근거 칸 (기준 날짜 · focus 는 근거로 이동) / 9: 신메뉴 검색어 · 트렌드를 추천 전에 조회 (#182) / 10: 옵션 메뉴 모드 (#220) / 11: 신메뉴 재고 근거 (#365) / 12: 신메뉴 사장님 조건 판단 / 13: 신메뉴 방향 · 메뉴 종류 · 고른 재료 · 키워드 (#481, 흐름 · 근거 · 프롬프트 · 검사) / 14: 사장님 조건 거부 강화 (지시 바꾸기 · 섞인 요청 거부, 판단 형식 오류면 끝냄) / 15: 신메뉴 계절은 우선하지 않고 함께 고려 / 16: 조건 판단 거절은 FOCUS_OFF_TOPIC, 조건 판단 문구 범위 조정 / 17: 신메뉴 프롬프트 사장님 요청 중심 재구성 (방향별 규칙 · 조건 글 감싸기 · 초안 거절) / 18: 검색어 선정에 고른 키워드 전달 (비슷한 범위 · 한 자리 비우기) / 19: 추천 이유에 추천 과정을 쓰지 않음, 고른 키워드와 같은 계열 검색어 (실제 Claude 확인 반영) / 20: 알 수 없는 단어는 사장님 조건에 적힌 것만 센다 / 21: 고른 재료로 한 메뉴를 만들 수 없으면 억지 조합 대신 끝냄
 
 
 class RecipeOutcome(StrEnum):
@@ -94,6 +95,8 @@ class RecipeOutcome(StrEnum):
     # 신메뉴: 고른 재료가 맥락(사용 중 품목)에 없음 (시작 뒤 사용 중지 등) → LLM 을 부르지 않고 저장 안 함.
     # 그대로 만들면 Spring 저장 전 확인이 고른 재료 미사용으로 거절한다 (PR #484 리뷰)
     SELECTED_ITEM_UNAVAILABLE = "SELECTED_ITEM_UNAVAILABLE"
+    # 신메뉴: 고른 재료를 모두 넣고 메뉴 종류에 맞는 실제 메뉴를 만들 수 없다고 모델이 답함 (예: 음료에 식빵) → 저장 안 함
+    SELECTED_ITEMS_MISMATCH = "SELECTED_ITEMS_MISMATCH"
     BASE_MENU_NOT_FOUND = "BASE_MENU_NOT_FOUND" # 옵션: 맥락에 기본 메뉴가 없음 → LLM 을 부르지 않고 저장 안 함
 
 
@@ -688,6 +691,10 @@ def build_recipe_graph(spring: SpringClient, writer: DraftWriter, checkpointer=N
                 logger.info("작업 %s: 모델이 신메뉴 초안을 거절해 추천하지 않음", state["job_id"])
                 return {"outcome": RecipeOutcome.FOCUS_OFF_TOPIC.value}
             return {"outcome": RecipeOutcome.GENERATION_FAILED.value}
+        if menu_name is None and state.get("item_ids") and not draft.selected_items_fit:
+            # 고른 재료는 모두 넣어야 해서(Python · Spring 검사) 다시 써도 억지 조합만 나온다. 재료를 다시 고르게 한다
+            logger.info("작업 %s: 고른 재료로 한 메뉴를 만들 수 없어 추천하지 않음", state["job_id"])
+            return {"outcome": RecipeOutcome.SELECTED_ITEMS_MISMATCH.value}
         if menu_name is None:
             draft = tidy_candidate(draft, context)
         else:
