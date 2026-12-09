@@ -262,6 +262,9 @@ export function formatStockTime(iso, now = new Date()) {
   })
 }
 
+/** 입고 예정 글자 (서버 incomingQty, 관리 단위): '입고 예정 +4팩'. 없으면 빈 글자 */
+export const incomingText = (row) => (Number(row?.incomingQty) > 0 ? `입고 예정 +${itemQtyText(row.incomingQty, row)}` : '')
+
 /** 재고 계산 기준 글자: '11월 30일 오후 4:50 실사 기준' / '초기 재고 입력 전' */
 export function baseText(row) {
   if (!row?.baseAt) return '초기 재고 입력 전'

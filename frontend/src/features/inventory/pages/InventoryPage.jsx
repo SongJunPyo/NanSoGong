@@ -11,7 +11,7 @@ import ShortageOverview from '@/features/inventory/components/ShortageOverview'
 import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import { useOpenSuggestionByItem } from '@/features/purchase/suggestionQueries'
 import {
-  STOCK_STATUS, STOCK_TABS, baseText, compareCategory, formatStockTime, inventoryItemEmoji, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
+  STOCK_STATUS, STOCK_TABS, baseText, compareCategory, formatStockTime, incomingText, inventoryItemEmoji, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
 } from '@/features/inventory/display'
 import { useStoreSelection } from '@/store/useStoreSelection'
 import { useIsDesktop } from '@/hooks/useViewport'
@@ -29,7 +29,8 @@ import { toast } from '@/components/ui/toast'
  *   보조 글자는 #4B5563 (흰 바탕 대비 약 7.6:1, WCAG AA 4.5:1 이상)
  *
  * 데이터: 서버 재고 현황(GET /inventory-items/stocks)을 한 번에 읽고 탭 · 검색 · 상태 순 정렬은 화면에서 한다 (#178 정할 것 2 · 3 · 9).
- *   수량 · 상태는 서버 계산 그대로. 소진 예상 · 입고 예정 · 소비기한 · AI 발주안은 서버에 없어서 보여 주지 않는다.
+ *   수량 · 상태 · 입고 예정은 서버 값 그대로. 입고 예정은 막대(StockLevelBar, 막대를 못 그리면 글자)로 보여 준다.
+ *   소진 예상일은 서버가 주지만 쓰지 않고, 소비기한은 서버에 없어서 보여 주지 않는다.
  */
 const SUB = 'text-[#4B5563]'
 const NO_CATEGORY = '분류 없음'
@@ -384,7 +385,7 @@ function ItemCard({ row, onDeactivate, suggestionId, inactive }) {
               </span>
             )}
           </div>}
-          <p className={`text-[12px] ${SUB}`}>{baseText(row)}</p>
+          <p className={`text-[12px] ${SUB}`}>{[!hasBar && incomingText(row), baseText(row)].filter(Boolean).join(' · ')}</p>
         </div>
         {!inactive && row.status === 'SHORTAGE' && <PendingChip suggestionId={suggestionId} />}
       </div>
@@ -545,7 +546,7 @@ function InventoryTable({ groups, closed, onToggle, onDeactivate, openSuggestion
                           {hasBar(row) ? (
                             <StockLevelBar row={row} className="min-w-0 flex-1" />
                           ) : (
-                            <p className={`min-w-0 flex-1 truncate text-label ${SUB}`}>{reasonText(row) || '—'}</p>
+                            <p className={`min-w-0 flex-1 truncate text-label ${SUB}`}>{[reasonText(row), incomingText(row)].filter(Boolean).join(' · ') || '—'}</p>
                           )}
                           <ManualMark row={row} />
                           {hasReorderPoint(row) && <ReorderBasisTip row={row} extra={tipExtra(row)} />}

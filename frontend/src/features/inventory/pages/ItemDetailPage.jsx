@@ -263,7 +263,7 @@ function StockCard({ stock, row }) {
         {baseText(row)}
         {row.lastChangedAt && ` · 마지막 변동 ${formatStockTime(row.lastChangedAt)}`}
       </p>
-      <StockLevelBar row={row} />
+      <StockLevelBar row={row} incomingLabel={false} />
     </Card>
   )
 }
