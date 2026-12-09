@@ -215,7 +215,7 @@ test('실제 쿠폰과 시연 쿠폰은 각각 수정 경로를 제공하고 준
     const real = render(Real, cache)
     assert.ok(real.includes('href="/benefits/create?couponId=88"'))
     assert.doesNotMatch(real, /API 연결 준비 중|disabled=""/)
-    const record = createCouponPreview({ id: 'editable', draft: initialCouponDraft(), send: { audience: 'ALL', schedule: 'NOW' }, menuNames: [] })
+    const record = createCouponPreview({ id: 'editable', draft: { ...initialCouponDraft(), title: '시연 쿠폰' }, send: { audience: 'ALL', schedule: 'NOW' }, menuNames: [] })
     const Component = () => createElement(ManagementActions, { record })
     const preview = render(Component, cache)
     assert.ok(preview.includes('href="/benefits/create?previewId=editable"'))

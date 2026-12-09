@@ -14,10 +14,11 @@ import {
 import BenefitsTabs from '../components/BenefitsTabs'
 import SalesOverviewDateRange from '@/features/sales/components/SalesOverviewDateRange'
 import CouponTimeInput from '../components/CouponTimeInput'
+import { COUPON_NAME_PLACEHOLDER } from '../couponComposerModel'
 import { todayDateKey } from '@/utils/format'
 
 const cx = (...a) => a.filter(Boolean).join(' ')
-const INPUT = 'h-10 w-full min-w-0 rounded-input border border-line bg-white px-3 text-[13px] font-medium text-ink outline-none focus:ring-2 focus:ring-woori-blue'
+const INPUT = 'h-10 w-full min-w-0 rounded-input border border-line bg-white px-3 text-[13px] font-medium text-ink outline-none placeholder:font-normal placeholder:text-ink-mute focus:ring-2 focus:ring-woori-blue'
 
 /** 15 쿠폰 조건 수정 (UF-07 4 · UF-19 2A 수정 이유) — 주소의 id 는 고칠 추천(제안) 번호 */
 export default function PromotionEditPage() {
@@ -109,7 +110,8 @@ export function EditForm({ suggestion, edit, creation = false, revision = false,
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
       <section className="flex min-w-0 flex-col gap-4 rounded-card bg-surface-muted p-4 sm:p-5">
       <H2>쿠폰 정보</H2>
-      <EditField label="쿠폰 이름" value={form.name} onChange={(e) => set('name')(e.target.value)} maxLength={manual ? 20 : 100} />
+      <EditField label="쿠폰 이름" value={form.name} onChange={(e) => set('name')(e.target.value)} maxLength={manual ? 20 : 100}
+        placeholder={manual ? COUPON_NAME_PLACEHOLDER : undefined} />
       <FieldError text={errors.name} />
       {timeNotice && <p role="status" className="text-[11px] text-woori-deep">{timeNotice}</p>}
 

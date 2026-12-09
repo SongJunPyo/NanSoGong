@@ -43,8 +43,9 @@ export function createCouponApi(request) {
 
     // ---- AI 쿠폰 추천 · 결정 (#151 · #226). 진행 · 결과는 공통 AI 작업 · 제안 조회로 읽는다 ----
     startSuggestion: (storeId) => request(`${store(storeId)}/coupons/suggestion-jobs`, { method: 'POST' }),
-    /** 진행 중인 추천 작업 (#573): { runningJob } — 처음 추천 · 다시 추천, 없으면 null */
-    getRunningJob: (storeId, { signal } = {}) => request(`${store(storeId)}/coupons/suggestion-jobs/running-job`, { signal }),
+    /** 진행 중인 추천 작업 (#573): { runningJob }, 없으면 null. suggestionId 가 없으면 새 추천, 있으면 그 추천의 다시 추천 작업 */
+    getRunningJob: (storeId, { signal, suggestionId } = {}) => request(`${store(storeId)}/coupons/suggestion-jobs/running-job${
+      suggestionId == null ? '' : `?suggestionId=${id(suggestionId, '추천을 선택해 주세요.')}`}`, { signal }),
     getAgentJob: (storeId, jobId, { signal } = {}) => agentApi.getJob(storeId, jobId, { signal, missing: '조회할 작업이 없어요.' }),
     /** 쿠폰 추천 목록 (서버 정렬 그대로). statuses 를 비우면 대체된 옛 버전만 빼고 모두 */
     getSuggestions: (storeId, { statuses = [], size = 20 } = {}, { signal } = {}) => {

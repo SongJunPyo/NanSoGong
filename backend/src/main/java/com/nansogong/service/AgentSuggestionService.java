@@ -7,6 +7,7 @@ import com.nansogong.model.AgentJob;
 import com.nansogong.model.AgentJobType;
 import com.nansogong.model.ApprovalDecision;
 import com.nansogong.model.Suggestion;
+import com.nansogong.model.SuggestionChangeSource;
 import com.nansogong.model.SuggestionStatus;
 import com.nansogong.model.SuggestionType;
 import com.nansogong.model.SuggestionUrgency;
@@ -398,12 +399,15 @@ public class AgentSuggestionService {
                 .map(AgentSuggestionResponse::from);
     }
 
-    /** 이 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호. 없으면 빈 값 (쿠폰 제안 업무 키, #151). 매장 권한은 부르는 쪽이 확인한다 */
+    /**
+     * 이 유형에서 AI 작업이 새로 만든(AI_GENERATED, 상태와 상관없이) 가장 최근 제안. 없으면 빈 값 (쿠폰 새 추천 업무 키).
+     * 다시 추천(REGENERATE_REQUESTED) · 직접 수정(OWNER_EDITED) 버전은 보지 않는다. 매장 권한은 부르는 쪽이 확인한다
+     */
     @Transactional(readOnly = true)
-    public Optional<Long> latestDecidedId(Long storeId, SuggestionType type) {
-        return suggestionRepository.findFirstByStoreIdAndSuggestionTypeAndStatusInOrderByIdDesc(storeId, type,
-                        EnumSet.of(SuggestionStatus.APPROVED, SuggestionStatus.REJECTED))
-                .map(Suggestion::getId);
+    public Optional<AgentSuggestionResponse> latestAiGenerated(Long storeId, SuggestionType type) {
+        return suggestionRepository.findFirstByStoreIdAndSuggestionTypeAndChangeSourceOrderByIdDesc(storeId, type,
+                        SuggestionChangeSource.AI_GENERATED)
+                .map(AgentSuggestionResponse::from);
     }
 
     /**

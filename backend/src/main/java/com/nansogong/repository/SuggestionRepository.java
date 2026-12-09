@@ -1,6 +1,7 @@
 package com.nansogong.repository;
 
 import com.nansogong.model.Suggestion;
+import com.nansogong.model.SuggestionChangeSource;
 import com.nansogong.model.SuggestionStatus;
 import com.nansogong.model.SuggestionType;
 import jakarta.persistence.LockModeType;
@@ -57,8 +58,8 @@ public interface SuggestionRepository extends JpaRepository<Suggestion, Long> {
     List<String> findWorkflowKeysByPrefix(@Param("storeId") Long storeId, @Param("type") SuggestionType type,
                                           @Param("statuses") Collection<SuggestionStatus> statuses, @Param("prefix") String prefix);
 
-    /** 이 유형에서 가장 최근(번호가 큰) 제안 하나 (쿠폰 제안 업무 키, #151) */
-    Optional<Suggestion> findFirstByStoreIdAndSuggestionTypeAndStatusInOrderByIdDesc(Long storeId, SuggestionType type, Collection<SuggestionStatus> statuses);
+    /** 이 유형 · 출처에서 가장 최근(번호가 큰) 제안 하나 (쿠폰 새 추천 업무 키) */
+    Optional<Suggestion> findFirstByStoreIdAndSuggestionTypeAndChangeSourceOrderByIdDesc(Long storeId, SuggestionType type, SuggestionChangeSource changeSource);
 
     /** 업무 키가 prefix 로 시작하는 것 가운데 가장 최근 (발주 제안: 거래처별 업무 키, #305) */
     Optional<Suggestion> findFirstByStoreIdAndSuggestionTypeAndStatusInAndWorkflowKeyStartingWithOrderByIdDesc(
