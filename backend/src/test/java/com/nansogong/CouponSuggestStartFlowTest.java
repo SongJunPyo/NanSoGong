@@ -125,24 +125,43 @@ class CouponSuggestStartFlowTest {
     }
 
     @Test
-    void 결정_전에는_같은_업무_키_승인하면_다음_추천은_새_업무_키() throws Exception {
+    void 새_추천은_새_업무_키라_기존_추천을_대체하지_않고_따로_쌓인다() throws Exception {
         long first = jobId(user(post(start)).andExpect(status().isAccepted()));
         long firstSuggestion = save(first, Map.of(), "PENDING");
         finish(first);
 
-        // 결정 전에 다시 추천받으면 같은 업무의 새 버전 → 옛 버전은 대체됨
+        // 결정 전에 새로 추천받아도 새 업무 → 기존 추천은 검토 대기 그대로
         long second = jobId(user(post(start)).andExpect(status().isAccepted()));
-        assertThat(workflowKey(second)).isEqualTo("coupon:store:" + storeId + ":0");
+        assertThat(workflowKey(second)).isEqualTo("coupon:store:" + storeId + ":" + firstSuggestion);
         long secondSuggestion = save(second, Map.of(), null);
         finish(second);
-        owner(firstSuggestion).andExpect(jsonPath("$.status").value("SUPERSEDED"));
-        owner(secondSuggestion).andExpect(jsonPath("$.version").value(2));
+        owner(firstSuggestion).andExpect(jsonPath("$.status").value("PENDING"));
+        owner(secondSuggestion).andExpect(jsonPath("$.version").value(1));
+        user(get("/api/stores/" + storeId + "/agent/suggestions?type=COUPON&status=PENDING")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2));
 
-        // 사장님이 승인하면(구현-2-8 전이라 DB 로 표시) 다음 추천은 새 업무 → 승인 쿠폰과 키가 겹치지 않는다
-        jdbc.update("UPDATE suggestion SET status = 'APPROVED' WHERE suggestion_id = ?", secondSuggestion);
+        // 하나를 승인해도(구현-2-8 전이라 DB 로 표시) 다른 추천은 그대로, 다음 추천은 또 새 업무 → 승인 쿠폰과 키가 겹치지 않는다
+        jdbc.update("UPDATE suggestion SET status = 'APPROVED' WHERE suggestion_id = ?", firstSuggestion);
         long third = jobId(user(post(start)).andExpect(status().isAccepted()));
         assertThat(workflowKey(third)).isEqualTo("coupon:store:" + storeId + ":" + secondSuggestion);
-        owner(secondSuggestion).andExpect(jsonPath("$.status").value("APPROVED"));   // 다른 업무라 대체되지 않는다
+        owner(firstSuggestion).andExpect(jsonPath("$.status").value("APPROVED"));
+        owner(secondSuggestion).andExpect(jsonPath("$.status").value("PENDING"));
+    }
+
+    @Test
+    void 추천_번호로_진행_중_작업을_찾으면_그_추천의_업무만_본다() throws Exception {
+        long first = jobId(user(post(start)).andExpect(status().isAccepted()));
+        long firstSuggestion = save(first, Map.of(), "PENDING");
+        finish(first);
+        long fresh = jobId(user(post(start)).andExpect(status().isAccepted()));   // 다른 업무의 새 추천 작업
+
+        user(get(start + "/running-job")).andExpect(status().isOk()).andExpect(jsonPath("$.runningJob.jobId").value(fresh));
+        user(get(start + "/running-job").param("suggestionId", String.valueOf(firstSuggestion))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.runningJob").value(nullValue()));
+
+        user(get(start + "/running-job").param("suggestionId", "999999999")).andExpect(status().isNotFound());
+        long recipe = save(job(AgentJobType.RECIPE_DRAFT), Map.of(), null);
+        user(get(start + "/running-job").param("suggestionId", String.valueOf(recipe))).andExpect(status().isNotFound());
     }
 
     @Test

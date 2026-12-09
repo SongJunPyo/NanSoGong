@@ -384,11 +384,11 @@ public class AgentSuggestionService {
                 .map(AgentSuggestionResponse::from);
     }
 
-    /** 이 유형에서 가장 최근에 결정된(승인 · 반려) 제안 번호. 없으면 빈 값 (쿠폰 제안 업무 키, #151). 매장 권한은 부르는 쪽이 확인한다 */
+    /** 이 유형에서 가장 최근 제안 번호 (상태와 상관없이). 없으면 빈 값 (쿠폰 새 추천 업무 키). 매장 권한은 부르는 쪽이 확인한다 */
     @Transactional(readOnly = true)
-    public Optional<Long> latestDecidedId(Long storeId, SuggestionType type) {
+    public Optional<Long> latestId(Long storeId, SuggestionType type) {
         return suggestionRepository.findFirstByStoreIdAndSuggestionTypeAndStatusInOrderByIdDesc(storeId, type,
-                        EnumSet.of(SuggestionStatus.APPROVED, SuggestionStatus.REJECTED))
+                        EnumSet.allOf(SuggestionStatus.class))
                 .map(Suggestion::getId);
     }
 

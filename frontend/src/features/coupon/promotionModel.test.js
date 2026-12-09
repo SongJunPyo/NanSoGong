@@ -92,6 +92,7 @@ test('추천 HTTP: 시작 → 작업 조회 → 결정 전 목록 · 한 건 →
   await api.decide(11, 41, { decision: 'REJECTED', reason: '  다음 주에 바꿀게요 ' })
   await api.decide(11, 41, { decision: 'APPROVED', reason: '   ' })
   await api.getRunningJob(11)
+  await api.getRunningJob(11, { suggestionId: 41 })
   assert.deepEqual(calls.map((c) => [c.options.method ?? 'GET', c.url]), [
     ['POST', '/api/stores/11/coupons/suggestion-jobs'],
     ['GET', '/api/stores/11/agent/jobs/5'],
@@ -100,13 +101,14 @@ test('추천 HTTP: 시작 → 작업 조회 → 결정 전 목록 · 한 건 →
     ['POST', '/api/stores/11/coupons/suggestions/41/decisions'],
     ['POST', '/api/stores/11/coupons/suggestions/41/decisions'],
     ['GET', '/api/stores/11/coupons/suggestion-jobs/running-job'],
+    ['GET', '/api/stores/11/coupons/suggestion-jobs/running-job?suggestionId=41'],
   ])
   assert.deepEqual(JSON.parse(calls[4].options.body), { decision: 'REJECTED', reason: '다음 주에 바꿀게요' })
   assert.deepEqual(JSON.parse(calls[5].options.body), { decision: 'APPROVED', reason: null })
   assert.throws(() => api.decide(11, 41, { decision: 'MAYBE' }), /결정을 다시/)
   assert.throws(() => api.decide(11, 41, { decision: 'REJECTED', reason: '가'.repeat(501) }), /500자/)
   assert.throws(() => api.getSuggestion(null, 41), /매장/)
-  assert.equal(calls.length, 7)
+  assert.equal(calls.length, 8)
 })
 
 test('다시 추천 요청: 쿠폰 추천의 검토 대기 · 보완 필요 · 보류만, 결정 · 대체 · 다른 유형은 아니다', async () => {

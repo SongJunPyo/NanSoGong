@@ -129,7 +129,7 @@ Python AI 워커 ↔ Spring 이 쿠폰 제안(`COUPON_SUGGEST`)에서 주고받�
 - `status` 는 `PENDING` · `NEEDS_FIX` 만 (그 밖은 400). 보내지 않으면 `PENDING` (레시피 · 신메뉴 저장은 그대로)
 - `NEEDS_FIX` 는 쿠폰 제안 작업만, `evidence.stage` 가 `PRECHECK` · `VALIDATION` 이어야 하고, `PRECHECK` 면 `payload` 가 `{}` 여야 한다 (아니면 400)
 - `NEEDS_FIX` 제안은 승인할 수 없다 (승인 API, 구현-2-8)
-- 업무 키는 `coupon:store:{storeId}:{가장 최근에 결정된 쿠폰 제안 번호, 없으면 0}` 이다. Spring 이 작업을 만들 때 정하고, Python 은 작업의 `workflowKey` 를 그대로 보낸다
+- 새 추천의 업무 키는 `coupon:store:{storeId}:{이 매장의 가장 최근 쿠폰 제안 번호, 없으면 0}` 이고, 재생성은 기준 제안의 업무 키를 쓴다. Spring 이 작업을 만들 때 정하고, Python 은 작업의 `workflowKey` 를 그대로 보낸다
 
 | | `payload` | `evidence.stage` | `evidence.issues` | `evidence.validation` | `evidence.revisions` |
 |---|---|---|---|---|---|

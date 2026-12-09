@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -46,10 +47,11 @@ public class CouponSuggestController {
 
     @GetMapping("/suggestion-jobs/running-job")
     @Operation(summary = "진행 중인 AI 쿠폰 제안 작업",
-            description = "지금 쿠폰 업무(마지막 결정 이후)로 진행 중인 작업(처음 추천 · 다시 추천)을 runningJob 으로 줍니다. 없으면 null. "
-                    + "진행 상태는 GET …/agent/jobs/{jobId} 로 봅니다.")
-    public AgentRunningJobResponse running(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId) {
-        return couponSuggestService.running(LoginMember.id(jwt), storeId);
+            description = "suggestionId 가 없으면 새 추천 작업, 있으면 그 추천의 업무로 도는 작업(다시 추천)을 runningJob 으로 줍니다. 없으면 null. "
+                    + "없거나 다른 매장 · 쿠폰이 아닌 추천 번호는 404. 진행 상태는 GET …/agent/jobs/{jobId} 로 봅니다.")
+    public AgentRunningJobResponse running(@AuthenticationPrincipal Jwt jwt, @PathVariable Long storeId,
+                                           @RequestParam(required = false) Long suggestionId) {
+        return couponSuggestService.running(LoginMember.id(jwt), storeId, suggestionId);
     }
 
     @PostMapping("/suggestions/{suggestionId}/edits")
