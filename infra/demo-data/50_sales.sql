@@ -184,7 +184,8 @@ FROM o CROSS JOIN LATERAL (SELECT o.hours[1 + floor(o.r_hour * array_length(o.ho
 DELETE FROM demo_order WHERE ordered_at > now() - interval '15 minutes';   -- 취소 · 수신 시각(+10분)도 지금 전이 되게
 \endif
 
--- 주문 항목: 메뉴 뽑기 → 옵션 12% → 최근 14일은 3% 가 미연결 신메뉴(M900) → 같은 메뉴 · 옵션은 한 줄로
+-- 주문 항목: 메뉴 뽑기 → 옵션 12% → 이번 달 직전 14일은 3% 가 미연결 신메뉴(M900) → 같은 메뉴 · 옵션은 한 줄로
+--   (이번 달 밖에 두어, 매출 화면 기본 기간(이번 달)의 원가율 · 예상 이익이 확인 불가가 되지 않게 한다)
 CREATE TEMP TABLE demo_line AS
 WITH l AS (
   SELECT o.store_id, o.pos_integration_id, o.external_order_id, o.business_date, o.canceled, g.raw_line_no,
@@ -192,7 +193,8 @@ WITH l AS (
   FROM demo_order o CROSS JOIN LATERAL generate_series(1, o.line_cnt) AS g(raw_line_no)
 ), p AS (
   SELECT l.*, m.menu_id AS picked_id, m.name AS picked_name, m.price AS picked_price, pm.pos_menu_code AS picked_code,
-         (l.business_date >= current_date - 14 AND NOT l.is_dessert AND l.r_new < 0.03) AS is_new
+         (l.business_date >= date_trunc('month', current_date)::date - 14 AND l.business_date < date_trunc('month', current_date)::date
+          AND NOT l.is_dessert AND l.r_new < 0.03) AS is_new
   FROM l
   JOIN demo_menu_pick pk ON pk.store_id = l.store_id AND pk.is_dessert = l.is_dessert
                          AND pk.week_start = date_trunc('week', l.business_date)::date

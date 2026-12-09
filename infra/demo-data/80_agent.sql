@@ -152,5 +152,5 @@ UNION ALL
 SELECT d.store_id, 'data-fix-' || d.store_id || '-M900', 1, NULL, 'AI_GENERATED', NULL, 'DATA_FIX', 'WARNING', 2,
        'POS 새 메뉴 "겨울 한정 라떼" 연결 필요', '연결 전까지 이 메뉴의 재고 차감 · 원가 계산을 하지 못함',
        '{"posMenuCode":"M900","posName":"겨울 한정 라떼"}'::jsonb,
-       jsonb_build_object('unmappedSince', (current_date - 14)::text), 'NEEDS_FIX', current_date, NULL, NULL, now(), now()
+       jsonb_build_object('unmappedSince', (date_trunc('month', current_date)::date - 14)::text), 'NEEDS_FIX', current_date, NULL, NULL, now(), now()
 FROM demo_s d;

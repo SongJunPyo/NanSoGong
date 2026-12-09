@@ -14,7 +14,7 @@ export const labelOf = (labels, code) => (code ? labels[code] ?? code : '')
 export function suggestionLink(type, suggestionId) {
   if (!suggestionId) return null
   if (type === 'COUPON') return `/promotions/${encodeURIComponent(suggestionId)}`
-  if (type === 'PURCHASE') return '/orders/recommendation'
+  if (type === 'PURCHASE') return `/orders/recommendation/${encodeURIComponent(suggestionId)}`
   if (type === 'MENU') return `/menu/recommendations?suggestionId=${encodeURIComponent(suggestionId)}`
   return null
 }

@@ -152,7 +152,7 @@ export { suggestionStatusLabel } from '../../utils/suggestion.js'
  */
 export function actionLink({ type, suggestionId }) {
   if (type === 'COUPON') return suggestionId ? { to: `/promotions/${suggestionId}`, label: '이 쿠폰 검토하기' } : { to: '/promotions', label: '쿠폰 추천 보기' }
-  if (type === 'PURCHASE') return { to: '/orders/recommendation', label: suggestionId ? '이 발주 추천 검토하기' : '발주 추천 보기' }
+  if (type === 'PURCHASE') return suggestionId ? { to: `/orders/recommendation/${encodeURIComponent(suggestionId)}`, label: '이 발주 추천 검토하기' } : { to: '/orders/recommendation', label: '발주 추천 보기' }
   if (type === 'MENU') return { to: suggestionId ? `/menu/recommendations?suggestionId=${encodeURIComponent(suggestionId)}` : '/menu/recommendations', label: suggestionId ? '이 메뉴 추천 검토하기' : '메뉴 추천 보기' }
   return null
 }
