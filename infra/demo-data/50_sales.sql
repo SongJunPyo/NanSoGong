@@ -1,10 +1,8 @@
 -- 🧾 최근 3년 판매 (실행일 기준 1095일 + 오늘 적재 시각까지, 한국 시간). setseed 로 매번 같은 난수
+--   데모 매장 5개(모닝컵)는 판매가 모두 같다: demo-office 로 한 번 만들고 매장마다 복사한다 (메뉴 번호만 그 매장 것)
 --   A 오피스: 평일 140건, 주말 ×0.32, 공휴일 ×0.25, 휴가철 · 연말 ×0.7, 출근 · 점심 피크
---     + 월 계절성 · 궂은 날 · 근처 행사, 메뉴 계절성(여름 콜드브루 · 아이스티, 겨울 핫초코 · 딸기라떼) · 신메뉴 출시 (demo_season · demo_menu_pick)
---   B 대학가: 105건, EXAM ×1.45 (저녁 ↑), VACATION ×0.5, 주말 ×0.75
---   C 주거지: 평일 70건, 주말 · 공휴일 ×1.8, LOCAL_EVENT ×1.3, 오후 디저트 ↑
---   D 공원 앞: 평일 80건, 주말 ×2.0 · 공휴일 ×1.8, 봄 · 가을 ×1.3 · 여름 ×1.1 · 겨울 ×0.6, LOCAL_EVENT ×1.6, 장마(OTHER) ×0.75, 포장 85%
---   E 역 앞: 평일 120건, 금요일 ×1.15, 주말 ×0.6, 공휴일 ×0.4, 휴가철(OTHER 감소) ×0.8, 케이크 시즌(OTHER 증가) ×1.25, 출근 · 퇴근 피크
+--     + 월 계절성 · 궂은 날 · 근처 행사, 메뉴 계절성(여름 콜드브루) (demo_season · demo_menu_pick)
+--   B · C 분기는 예전 데모 매장용으로 남아 있다 (지금은 쓰지 않는다)
 --   공통: 3년 동안 ×0.85 → ×1.10, 날마다 ±15%, 취소 1.2%, 카드 78% · 간편결제 17% · 현금 5%
 --   계약(AGENTS.md 3-5): 같은 메뉴 · 같은 옵션은 한 줄, amount = (unit_price + option_price) × quantity − discount_amount
 SET TIME ZONE 'Asia/Seoul';
@@ -33,19 +31,16 @@ SELECT current_date::text AS demo_sales_through \gset
 
 
 CREATE TEMP TABLE demo_s AS
-SELECT v.code, s.store_id, i.integration_id AS pos_integration_id
-FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'), ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
+SELECT v.code, s.store_id, i.integration_id AS pos_integration_id, v.login_id = 'demo-office' AS proto
+FROM (VALUES ('A', 'demo-office'), ('A', 'demo-office2'), ('A', 'demo-office3'), ('A', 'demo-office4'), ('A', 'demo-office5')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id
 JOIN integration i ON i.store_id = s.store_id AND i.provider = 'TOSS_PLACE' AND i.auth_ref LIKE 'demo-ref-POS-%';
 
--- A · B · C 는 반드시 하나씩. D · E 는 있으면 함께 만든다 (매출 보충 SQL 이 세 매장만 있는 DB 에서도 돌 수 있게)
 DO $$ BEGIN
-  IF (SELECT count(*) FROM demo_s WHERE code IN ('A', 'B', 'C')) <> 3
-     OR (SELECT count(DISTINCT code) FROM demo_s WHERE code IN ('A', 'B', 'C')) <> 3 THEN
-    RAISE EXCEPTION '세 데모 계정의 POS 연동이 하나씩 준비되어야 합니다';
-  END IF;
-  IF (SELECT count(*) FROM demo_s) <> (SELECT count(DISTINCT code) FROM demo_s) THEN
-    RAISE EXCEPTION '데모 계정마다 POS 연동이 하나씩이어야 합니다';
+  IF (SELECT count(*) FROM demo_s) <> 5
+     OR (SELECT count(DISTINCT store_id) FROM demo_s) <> 5
+     OR (SELECT count(*) FROM demo_s WHERE proto) <> 1 THEN
+    RAISE EXCEPTION '다섯 데모 계정의 POS 연동이 하나씩 준비되어야 합니다';
   END IF;
 END $$;
 
@@ -68,23 +63,15 @@ CREATE TEMP TABLE demo_weight (code text, menu_name text, weight int);
 INSERT INTO demo_weight VALUES
 ('A','아메리카노',40),('A','카페라떼',20),('A','바닐라라떼',10),('A','콜드브루',10),('A','에그샌드위치',12),
 ('A','크림치즈베이글',8),('A','치즈케이크',6),('A','초코쿠키',4),
-('A','카페모카',6),('A','콜드브루라떼',7),('A','복숭아아이스티',6),('A','핫초코',5),('A','딸기라떼',7),('A','햄치즈샌드위치',8),
 ('B','아메리카노(L)',40),('B','카페라떼(L)',20),('B','아이스티',12),('B','햄치즈토스트',15),('B','에그토스트',10),
 ('B','크로플',6),('B','초코쿠키',5),
 ('C','아메리카노',30),('C','카페라떼',20),('C','딸기라떼',10),('C','소금빵',12),('C','크로플',10),
-('C','티라미수',8),('C','당근케이크',6),('C','마카롱',8),
-('D','아메리카노',30),('D','카페라떼',15),('D','레몬에이드',18),('D','자몽에이드',12),('D','핫도그',15),('D','츄러스',10),
-('E','아메리카노',30),('E','카페라떼',15),('E','소금빵',20),('E','크루아상',12),('E','단팥빵',10),('E','햄치즈샌드위치',13),
-('E','에그타르트',10),('E','조각케이크',6);
+('C','티라미수',8),('C','당근케이크',6),('C','마카롱',8);
 
--- A 메뉴 계절성: 월(1 ~ 12)별 인기도 배수. 없는 메뉴는 1. 딸기라떼는 겨울 한정 (4 ~ 11월 0 = 팔지 않음)
+-- A 메뉴 계절성: 월(1 ~ 12)별 인기도 배수. 없는 메뉴는 1
 CREATE TEMP TABLE demo_season (code text, menu_name text, factors numeric[]);
 INSERT INTO demo_season VALUES
-('A', '콜드브루',       '{0.55,0.6,0.8,1.0,1.3,1.6,1.8,1.8,1.4,0.9,0.65,0.55}'),
-('A', '콜드브루라떼',   '{0.55,0.6,0.8,1.0,1.3,1.6,1.8,1.8,1.4,0.9,0.65,0.55}'),
-('A', '복숭아아이스티', '{0.25,0.3,0.6,1.0,1.6,2.2,2.6,2.6,1.8,0.8,0.35,0.25}'),
-('A', '핫초코',         '{2.0,1.8,1.1,0.6,0.25,0.15,0.1,0.1,0.25,0.8,1.6,2.1}'),
-('A', '딸기라떼',       '{1.3,1.3,0.9,0,0,0,0,0,0,0,0,1.0}');
+('A', '콜드브루',       '{0.55,0.6,0.8,1.0,1.3,1.6,1.8,1.8,1.4,0.9,0.65,0.55}');
 
 -- weight 만큼 반복한 배열 → 무작위 칸 = 가중치 뽑기. 주(월요일 시작)마다 따로 만든다:
 --   × 계절성 · 출시 뒤 6주 동안 서서히 늘기(35% → 100%) · A 바닐라라떼는 3년 동안 1.3 → 0.7 (찾는 손님이 줄어듦)
@@ -102,7 +89,7 @@ WITH wk AS (
                * CASE WHEN d.code = 'A' AND w.menu_name = '바닐라라떼'
                       THEN 1.3 - 0.6 * least(1, greatest(0, (wk.week_start - (current_date - 1095)) / 1095.0)) ELSE 1 END
          )::int AS reps
-  FROM demo_weight w JOIN demo_s d ON d.code = w.code
+  FROM demo_weight w JOIN demo_s d ON d.code = w.code AND d.proto
   JOIN menu m ON m.store_id = d.store_id AND m.name = w.menu_name AND m.menu_type = 'MENU'
   CROSS JOIN wk
   LEFT JOIN demo_season se ON se.code = w.code AND se.menu_name = w.menu_name
@@ -115,11 +102,11 @@ GROUP BY 1, 2, 3;
 
 CREATE TEMP TABLE demo_option AS               -- 샷 추가 · 휘핑 추가 (소속 메뉴 주문의 12%)
 SELECT o.parent_menu_id AS base_menu_id, o.menu_id AS option_menu_id, o.name, o.price, pm.pos_option_code
-FROM menu o JOIN demo_s d ON d.store_id = o.store_id
+FROM menu o JOIN demo_s d ON d.store_id = o.store_id AND d.proto
 JOIN pos_menu_mapping pm ON pm.integration_id = d.pos_integration_id AND pm.menu_id = o.menu_id
 WHERE o.menu_type = 'OPTION';
 
--- 매장 × 영업일별 주문 수
+-- 영업일별 주문 수 (demo-office 하나로 만들고 아래에서 다섯 매장에 복사한다)
 CREATE TEMP TABLE demo_day AS
 WITH d AS (
   SELECT s.store_id, s.code, s.pos_integration_id, current_date - n AS business_date,
@@ -130,14 +117,10 @@ WITH d AS (
            WHERE sc.store_id = s.store_id
              AND current_date - n >= sc.start_at::date AND current_date - n < sc.end_at::date
            ORDER BY (sc.schedule_type = 'EXAM') DESC LIMIT 1) AS sched,
-         (SELECT sc.expected_impact FROM schedule sc                               -- E 는 OTHER 일정의 증가 · 감소로 나눈다
-           WHERE sc.store_id = s.store_id
-             AND current_date - n >= sc.start_at::date AND current_date - n < sc.end_at::date
-           ORDER BY (sc.schedule_type = 'EXAM') DESC LIMIT 1) AS sched_impact,
          random() AS r_shock
   FROM demo_s s CROSS JOIN generate_series(current_date - :'demo_sales_through'::date,
                                            current_date - :'demo_sales_from'::date) AS n
-  WHERE NOT EXISTS (SELECT 1 FROM sales_order old
+  WHERE s.proto AND NOT EXISTS (SELECT 1 FROM sales_order old
                     WHERE old.store_id = s.store_id AND old.integration_id = s.pos_integration_id
                       AND old.business_date = current_date - n
                       AND old.external_order_id LIKE s.code || '-' || to_char(current_date - n, 'YYYYMMDD') || '-%')
@@ -152,16 +135,8 @@ SELECT d.*,
                              * CASE WHEN d.r_shock < 0.07 THEN 0.80 WHEN d.r_shock < 0.10 THEN 1.20 ELSE 1 END
            WHEN 'B' THEN 105 * CASE WHEN d.is_holiday THEN 0.70 WHEN d.is_weekend THEN 0.75 ELSE 1 END
                              * CASE d.sched WHEN 'EXAM' THEN 1.45 WHEN 'VACATION' THEN 0.50 ELSE 1 END
-           WHEN 'C' THEN  70 * CASE WHEN d.is_weekend OR d.is_holiday THEN 1.80 ELSE 1 END
+           ELSE           70 * CASE WHEN d.is_weekend OR d.is_holiday THEN 1.80 ELSE 1 END
                              * CASE WHEN d.sched = 'LOCAL_EVENT' THEN 1.30 ELSE 1 END
-           WHEN 'D' THEN  80 * CASE WHEN d.is_holiday THEN 1.80 WHEN d.is_weekend THEN 2.00 ELSE 1 END
-                             * CASE WHEN extract(month FROM d.business_date) IN (4, 5, 9, 10) THEN 1.30
-                                    WHEN extract(month FROM d.business_date) IN (6, 7, 8)     THEN 1.10
-                                    WHEN extract(month FROM d.business_date) IN (12, 1, 2)    THEN 0.60 ELSE 1 END
-                             * CASE d.sched WHEN 'LOCAL_EVENT' THEN 1.60 WHEN 'OTHER' THEN 0.75 ELSE 1 END
-           ELSE          120 * CASE WHEN d.is_holiday THEN 0.40 WHEN d.is_weekend THEN 0.60
-                                    WHEN extract(isodow FROM d.business_date) = 5 THEN 1.15 ELSE 1 END
-                             * CASE d.sched_impact WHEN 'INCREASE' THEN 1.25 WHEN 'DECREASE' THEN 0.80 ELSE 1 END
          END
          * (0.85 + 0.25 * d.progress)
          * (0.85 + 0.30 * random())
@@ -178,15 +153,10 @@ WITH o AS (
            WHEN dd.code = 'A'                       THEN '{10,11,12,12,13,13,14,15,16,17}'::int[]
            WHEN dd.code = 'B' AND dd.sched = 'EXAM' THEN '{9,10,11,12,12,13,14,15,16,17,18,19,19,20,20,20,21,21,21,22,22}'::int[]
            WHEN dd.code = 'B'                       THEN '{9,10,11,11,12,12,12,13,13,14,14,15,15,16,17,18,18,19,19,20,21,22}'::int[]
-           WHEN dd.code = 'D' AND NOT (dd.is_weekend OR dd.is_holiday)
-             THEN '{11,12,12,13,13,14,14,15,15,16,16,17,17,18,18,19,19,20,20,21}'::int[]
-           WHEN dd.code = 'D'                       THEN '{10,11,12,13,13,14,14,15,15,15,16,16,16,17,17,18,18,19,19,20,20,21}'::int[]
-           WHEN dd.code = 'E' AND NOT (dd.is_weekend OR dd.is_holiday)
-             THEN '{7,7,7,8,8,8,8,8,9,9,10,11,12,12,13,14,15,16,17,17,18,18,18,18,19,19,19,20,21}'::int[]
-           WHEN dd.code = 'E'                       THEN '{9,10,11,12,13,14,15,16,17,18,19,20}'::int[]
            ELSE                                          '{10,11,12,12,13,13,14,14,14,15,15,15,15,16,16,16,17,17,18,19,20,21}'::int[]
          END AS hours,
-         random() AS r_hour, random() AS r_type, random() AS r_cancel, random() AS r_l1, random() AS r_l2, random() AS r_coupon
+         random() AS r_hour, random() AS r_type, random() AS r_cancel, random() AS r_l1, random() AS r_l2, random() AS r_coupon,
+         random() AS r_pay, random() AS r_card
   FROM demo_day dd CROSS JOIN LATERAL generate_series(1, dd.order_cnt) AS g(seq)
 )
 SELECT o.store_id, o.code, o.pos_integration_id, o.business_date, o.is_off, x.h,
@@ -195,8 +165,6 @@ SELECT o.store_id, o.code, o.pos_integration_id, o.business_date, o.is_off, x.h,
        CASE o.code
          WHEN 'A' THEN CASE WHEN o.r_type < 0.70 THEN 'TAKEOUT' ELSE 'DINE_IN' END
          WHEN 'B' THEN CASE WHEN o.r_type < 0.55 THEN 'DINE_IN' WHEN o.r_type < 0.95 THEN 'TAKEOUT' ELSE 'DELIVERY' END
-         WHEN 'D' THEN CASE WHEN o.r_type < 0.85 THEN 'TAKEOUT' WHEN o.r_type < 0.95 THEN 'DINE_IN' ELSE 'DELIVERY' END
-         WHEN 'E' THEN CASE WHEN o.r_type < 0.75 THEN 'TAKEOUT' WHEN o.r_type < 0.95 THEN 'DINE_IN' ELSE 'DELIVERY' END
          ELSE          CASE WHEN o.r_type < 0.55 THEN 'DINE_IN' WHEN o.r_type < 0.85 THEN 'TAKEOUT' ELSE 'DELIVERY' END
        END AS order_type,
        o.r_cancel < 0.012 AS canceled,
@@ -204,11 +172,9 @@ SELECT o.store_id, o.code, o.pos_integration_id, o.business_date, o.is_off, x.h,
        CASE o.code
          WHEN 'A' THEN 0.10
          WHEN 'B' THEN 0.15
-         WHEN 'D' THEN 0.20 + CASE WHEN o.is_off THEN 0.05 ELSE 0 END
-         WHEN 'E' THEN CASE WHEN x.h >= 17 THEN 0.30 ELSE 0.15 END
          ELSE CASE WHEN x.h BETWEEN 13 AND 17 THEN 0.55 ELSE 0.25 END + CASE WHEN o.is_off THEN 0.05 ELSE 0 END
        END AS dessert_p,
-       o.r_coupon
+       o.r_coupon, o.r_pay, o.r_card
 FROM o CROSS JOIN LATERAL (SELECT o.hours[1 + floor(o.r_hour * array_length(o.hours, 1))::int] AS h) AS x;
 
 \if :demo_sales_cap_now
@@ -251,13 +217,42 @@ FROM q
 GROUP BY store_id, external_order_id, canceled, menu_id, pos_menu_code, menu_name, unit_price,
          opt_menu_id, opt_code, opt_name, option_price;
 
+-- 다섯 매장에 같은 주문 · 항목 복사 (메뉴 · 옵션 번호는 그 매장의 같은 이름 메뉴로)
+CREATE TEMP TABLE demo_menu_map AS
+SELECT pm.menu_id AS proto_menu_id, t.store_id, m.menu_id
+FROM demo_s p JOIN menu pm ON pm.store_id = p.store_id
+CROSS JOIN demo_s t
+JOIN menu m ON m.store_id = t.store_id AND m.name = pm.name AND m.menu_type = pm.menu_type
+WHERE p.proto;
+
+CREATE TEMP TABLE demo_order_all AS
+SELECT t.store_id, o.code, t.pos_integration_id, o.business_date, o.is_off, o.h, o.external_order_id, o.ordered_at, o.order_type,
+       o.canceled, o.line_cnt, o.dessert_p, o.r_coupon, o.r_pay, o.r_card
+FROM demo_order o CROSS JOIN demo_s t;
+
+CREATE TEMP TABLE demo_line_all AS
+SELECT t.store_id, l.external_order_id, l.canceled, mm.menu_id, l.pos_menu_code, l.menu_name, l.unit_price,
+       om.menu_id AS opt_menu_id, l.opt_code, l.opt_name, l.option_price, l.qty, l.line_no
+FROM demo_line l CROSS JOIN demo_s t
+LEFT JOIN demo_menu_map mm ON mm.proto_menu_id = l.menu_id AND mm.store_id = t.store_id
+LEFT JOIN demo_menu_map om ON om.proto_menu_id = l.opt_menu_id AND om.store_id = t.store_id;
+
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM demo_line_all l WHERE l.menu_id IS NULL AND l.pos_menu_code <> 'M900') THEN
+    RAISE EXCEPTION '데모 매장의 메뉴가 demo-office 와 같지 않습니다 (메뉴 번호 복사 실패)';
+  END IF;
+END $$;
+
+DROP TABLE demo_order; ALTER TABLE demo_order_all RENAME TO demo_order;
+DROP TABLE demo_line;  ALTER TABLE demo_line_all RENAME TO demo_line;
+
 -- 주문 합계 + 쿠폰 (조건에 맞는 주문의 30% (A 25%) 가 사용, 할인은 1번 줄에)
 CREATE TEMP TABLE demo_order_final AS
 SELECT o.*, t.subtotal, c.coupon_id, c.pos_coupon_code,
        CASE WHEN c.coupon_id IS NOT NULL THEN 1000 ELSE 0 END AS discount
 FROM demo_order o
-JOIN (SELECT external_order_id, sum((unit_price + option_price) * qty) AS subtotal FROM demo_line GROUP BY 1) t
-  ON t.external_order_id = o.external_order_id
+JOIN (SELECT store_id, external_order_id, sum((unit_price + option_price) * qty) AS subtotal FROM demo_line GROUP BY 1, 2) t
+  ON t.store_id = o.store_id AND t.external_order_id = o.external_order_id
 LEFT JOIN coupon c
        ON c.store_id = o.store_id
       AND o.business_date BETWEEN c.valid_from AND c.valid_to
@@ -265,17 +260,18 @@ LEFT JOIN coupon c
       AND o.h >= split_part(c.conditions -> 'hours' ->> 0, ':', 1)::int
       AND o.h <  split_part(c.conditions -> 'hours' ->> 1, ':', 1)::int
       AND t.subtotal >= (c.conditions ->> 'minOrder')::numeric
-      AND o.r_coupon < CASE o.code WHEN 'A' THEN 0.25 ELSE 0.30 END;   -- A: 조건에 맞는 주문의 25% 가 사용 (매장 안내 · 영수증 문구로 아는 손님)
+      AND o.r_coupon < CASE o.code WHEN 'A' THEN 0.11 ELSE 0.30 END    -- A: 조건에 맞는 주문(평일 13~18시)의 11% 가 사용 → 한도 150장 중 약 2/3
+      AND o.ordered_at <= now();   -- 미리 만든 미래 주문(DEMO_SALES_THROUGH)은 쿠폰을 쓰지 않는다: 사용 한도는 시각과 관계없이 사용 기록을 세서 시연 중 실제 POS 쿠폰이 막힌다
 
 -- POS 원본 JSON (mock/mappings/pos.json 의 주문 모양)
 CREATE TEMP TABLE demo_payload AS
-SELECT l.external_order_id,
+SELECT l.store_id, l.external_order_id,
        jsonb_agg(jsonb_build_object(
          'posMenuId', l.pos_menu_code, 'qty', l.qty, 'unitPrice', l.unit_price,
          'options', CASE WHEN l.opt_code IS NOT NULL
                          THEN jsonb_build_array(jsonb_build_object('posOptionId', l.opt_code, 'qty', 1))
                          ELSE '[]'::jsonb END) ORDER BY l.line_no) AS items
-FROM demo_line l GROUP BY 1;
+FROM demo_line l GROUP BY 1, 2;
 
 INSERT INTO sales_order (store_id, integration_id, external_order_id, ordered_at, business_date, order_type,
                          total_amount, discount_amount, status, canceled_at, received_at, refunded_amount,
@@ -303,7 +299,7 @@ SELECT o.store_id, o.pos_integration_id, o.external_order_id, o.ordered_at, o.bu
                ELSE '{}'::jsonb END
        || CASE WHEN :'demo_sales_only'::boolean THEN '{"demoSalesOnly":true}'::jsonb ELSE '{}'::jsonb END,
        o.ordered_at + interval '1 minute', now()
-FROM demo_order_final o JOIN demo_payload pl ON pl.external_order_id = o.external_order_id;
+FROM demo_order_final o JOIN demo_payload pl ON pl.store_id = o.store_id AND pl.external_order_id = o.external_order_id;
 
 INSERT INTO sales_order_item (store_id, sales_order_id, line_no, pos_menu_code, menu_id, menu_name, quantity, canceled_quantity,
                               unit_price, option_price, discount_amount, amount, options, refunded_amount,
@@ -323,7 +319,7 @@ SELECT so.store_id, so.sales_order_id, l.line_no, l.pos_menu_code, l.menu_id, l.
             WHEN l.menu_id IS NULL THEN '메뉴 미연결 (POS ' || l.pos_menu_code || ')' END,
        so.received_at, now()
 FROM demo_line l
-JOIN demo_order_final o ON o.external_order_id = l.external_order_id
+JOIN demo_order_final o ON o.store_id = l.store_id AND o.external_order_id = l.external_order_id
 JOIN sales_order so     ON so.integration_id = o.pos_integration_id AND so.external_order_id = l.external_order_id
 CROSS JOIN LATERAL (SELECT CASE WHEN l.line_no = 1 THEN o.discount ELSE 0 END AS discount) AS x;
 
@@ -346,9 +342,9 @@ SELECT so.store_id, so.sales_order_id, 'PAY-' || so.external_order_id, p.method,
 FROM sales_order so
 JOIN demo_order_final generated ON generated.pos_integration_id = so.integration_id
                               AND generated.external_order_id = so.external_order_id
-CROSS JOIN LATERAL (
-  SELECT CASE WHEN z.r < 0.78 THEN 'CARD' WHEN z.r < 0.95 THEN 'EASY_PAY' ELSE 'CASH' END AS method, z.r_card
-  FROM (SELECT random() + 0 * so.sales_order_id AS r, random() + 0 * so.sales_order_id AS r_card) AS z   -- 주문마다 새 난수
+CROSS JOIN LATERAL (   -- 결제 수단 난수는 주문을 만들 때 뽑아 둔 값 (다섯 매장이 같게)
+  SELECT CASE WHEN generated.r_pay < 0.78 THEN 'CARD' WHEN generated.r_pay < 0.95 THEN 'EASY_PAY' ELSE 'CASH' END AS method,
+         generated.r_card
 ) AS p
 WHERE so.store_id IN (SELECT store_id FROM demo_s);
 

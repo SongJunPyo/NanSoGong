@@ -42,7 +42,7 @@ class SalesDemoExtensionFlowTest {
     @BeforeEach
     void seed() {
         jdbc.execute("TRUNCATE member CASCADE"); // 이 테스트 전용 컨테이너에서만 초기화한다.
-        for (String login : List.of("demo-office", "demo-campus", "demo-home")) {
+        for (String login : List.of("demo-office", "demo-office2", "demo-office3", "demo-office4", "demo-office5")) {
             long owner = jdbc.queryForObject("""
                     INSERT INTO member(login_id,password_hash,name,phone,phone_verified_at)
                     VALUES (?,'hash','테스트','01000000000',now()) RETURNING member_id
@@ -55,8 +55,7 @@ class SalesDemoExtensionFlowTest {
                     INSERT INTO integration(store_id,provider,status,external_store_id,auth_ref,connected_at)
                     VALUES (?,'TOSS_PLACE','CONNECTED',?,'demo-ref-POS-test',now()) RETURNING integration_id
                     """, Long.class, store, login);
-            for (String name : List.of(login.equals("demo-campus") ? "아메리카노(L)" : "아메리카노",
-                    login.equals("demo-home") ? "소금빵" : "초코쿠키")) {
+            for (String name : List.of("아메리카노", "초코쿠키")) {   // 다섯 매장 모두 같은 모닝컵 메뉴
                 long menu = jdbc.queryForObject("""
                         INSERT INTO menu(store_id,name,category,price,source)
                         VALUES (?,?,?,4000,'POS') RETURNING menu_id
@@ -70,11 +69,13 @@ class SalesDemoExtensionFlowTest {
     }
 
     @Test
-    void 세계정의_보충적재는_재고미반영이며_재실행은_기존장부와금액을_보존한다() throws Exception {
+    void 다섯계정의_보충적재는_재고미반영이며_재실행은_기존장부와금액을_보존한다() throws Exception {
         assertSuccess(run());
         long count = jdbc.queryForObject("SELECT count(*) FROM sales_order", Long.class);
         assertThat(count).isPositive();
-        assertThat(jdbc.queryForObject("SELECT count(DISTINCT store_id) FROM sales_order", Long.class)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT count(DISTINCT store_id) FROM sales_order", Long.class)).isEqualTo(5);
+        // 다섯 매장의 판매는 demo-office 것을 복사해 같다
+        assertThat(jdbc.queryForObject("SELECT count(DISTINCT (n, amount)) FROM (SELECT store_id, count(*) n, sum(total_amount) amount FROM sales_order GROUP BY 1) x", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sales_order_item WHERE deduct_status <> 'NEEDS_FIX' OR processing_error IS DISTINCT FROM 'DEMO_SALES_ONLY'", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM inventory_transaction", Long.class)).isZero();
 
@@ -121,16 +122,16 @@ class SalesDemoExtensionFlowTest {
     }
 
     @Test
-    void 연동이_총3개라도_한계정이_빠지고_다른계정에_중복되면_전체적재를_거절한다() throws Exception {
-        jdbc.update("DELETE FROM pos_menu_mapping WHERE integration_id=(SELECT integration_id FROM integration WHERE external_store_id='demo-home')");
-        jdbc.update("DELETE FROM integration WHERE external_store_id='demo-home'");
+    void 연동이_총5개라도_한계정이_빠지고_다른계정에_중복되면_전체적재를_거절한다() throws Exception {
+        jdbc.update("DELETE FROM pos_menu_mapping WHERE integration_id=(SELECT integration_id FROM integration WHERE external_store_id='demo-office5')");
+        jdbc.update("DELETE FROM integration WHERE external_store_id='demo-office5'");
         jdbc.update("""
                 INSERT INTO integration(store_id,provider,status,external_store_id,auth_ref,connected_at)
-                SELECT store_id,provider,status,'duplicate-office',auth_ref,connected_at FROM integration WHERE external_store_id='demo-office'
+                SELECT store_id,provider,status,'duplicate-office2',auth_ref,connected_at FROM integration WHERE external_store_id='demo-office2'
                 """);
         var result = run();
         assertThat(result.getExitCode()).isNotZero();
-        assertThat(result.getStderr()).contains("세 데모 계정의 POS 연동이 하나씩 준비되어야 합니다");
+        assertThat(result.getStderr()).contains("다섯 데모 계정의 POS 연동이 하나씩 준비되어야 합니다");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sales_order", Long.class)).isZero();
     }
 

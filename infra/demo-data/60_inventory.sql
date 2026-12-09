@@ -6,10 +6,15 @@
 --   발주 결제(payment_status)는 PENDING 으로 넣고 70_bank_expense 가 대금 출금과 맞춰 PAID 로 바꾼다
 SET TIME ZONE 'Asia/Seoul';
 SELECT setseed(0.20261125);
+-- 시연 기준 시각 (load.sh 의 DEMO_STOCK_AT). A 의 부족 5개 · 남는 재료는 이 시각의 재고로 맞춘다. 기본은 적재 시각
+--   미래 판매를 미리 만들면(DEMO_SALES_THROUGH) 적재 뒤 ~ 이 시각 사이 판매만큼 실사 수량을 더 잡는다 (8)
+\if :{?demo_stock_at}
+\else
+SELECT now()::text AS demo_stock_at \gset
+\endif
 
 CREATE TEMP TABLE demo_s AS
-SELECT v.code, s.store_id FROM (VALUES ('A', 'demo-office'), ('B', 'demo-campus'), ('C', 'demo-home'),
-                                       ('D', 'demo-park'), ('E', 'demo-station')) AS v(code, login_id)
+SELECT v.code, s.store_id FROM (VALUES ('A', 'demo-office'), ('A', 'demo-office2'), ('A', 'demo-office3'), ('A', 'demo-office4'), ('A', 'demo-office5')) AS v(code, login_id)
 JOIN member m ON m.login_id = v.login_id JOIN store s ON s.member_id = m.member_id;
 
 CREATE TEMP TABLE demo_cost_period AS
@@ -76,7 +81,7 @@ SELECT it.item_id, it.store_id, it.default_supplier_id AS supplier_id, it.pack_s
        CASE WHEN it.category IN ('유제품', '신선', '베이커리', '디저트완제품', '육가공')
             THEN round(COALESCE(c.cons, 0) * 0.02) ELSE 0 END AS waste,          -- 신선 품목 2% 폐기
        (w.week_no > 0 AND w.week_no % 13 = 0) AS is_count,
-       round((0.97 + 0.03 * random())::numeric, 4) AS count_factor
+       round((0.97 + 0.03 * ((hashtext(it.name || ':' || w.week_no) & 1048575) / 1048576.0))::numeric, 4) AS count_factor   -- 매장이 아니라 품목 · 주로 정한 난수 (데모 매장 5개가 같게)
 FROM item it CROSS JOIN demo_week w
 LEFT JOIN c ON c.item_id = it.item_id AND c.week_no = w.week_no
 WHERE it.store_id IN (SELECT store_id FROM demo_s);
@@ -160,7 +165,7 @@ SELECT ri.receipt_item_id, poi.purchase_order_id
 FROM receipt_item ri
 JOIN purchase_order_item poi ON poi.purchase_order_item_id = ri.purchase_order_item_id
 JOIN item it ON it.item_id = poi.item_id
-WHERE it.name = '마카롱' AND it.store_id = (SELECT store_id FROM demo_s WHERE code = 'C')
+WHERE it.name = '마카롱' AND it.store_id IN (SELECT store_id FROM demo_s WHERE code = 'C')
 ORDER BY ri.arrived_at DESC LIMIT 1;
 
 UPDATE receipt_item SET normal_qty = arrived_qty - 1, damaged_qty = 1, issue_note = '상자 모서리 파손 1박스, 사진 보관'
@@ -194,12 +199,12 @@ SET reorder_point = round(x.daily * (sp.lead_time_days + 1) * 1.2, 3),
                                        'leadTimeDays', sp.lead_time_days, 'calculatedAt', now()::text, 'confirmedByOwner', true),
     updated_at = now()
 FROM (SELECT t.item_id, -sum(t.qty_delta) / 28 AS daily FROM inventory_transaction t
-      WHERE t.txn_type IN ('SALE', 'CANCEL') AND t.occurred_at >= current_date - 28
+      WHERE t.txn_type IN ('SALE', 'CANCEL') AND t.occurred_at >= current_date - 28 AND t.occurred_at <= now()
         AND t.store_id IN (SELECT store_id FROM demo_s) GROUP BY 1) AS x,
      supplier sp
 WHERE it.item_id = x.item_id AND sp.supplier_id = it.default_supplier_id;
 
--- 8) A 시연 재고: 적재 시각에 재고 조사(COUNT) 한 번 → 부족 5개 · 남는 재료 2개 · 나머지 충분
+-- 8) A 시연 재고 (데모 매장 5개 각각): 적재 시각에 재고 조사(COUNT) 한 번 → 부족 5개 · 남는 재료 2개 · 나머지 충분
 --   주간 계획만으로는 적재한 주의 발주가 어제까지 쓴 양으로만 잡혀 거의 모든 품목이 부족으로 보인다
 --   부족 기준은 서버가 매일 다시 정한다 (InventoryReorderPointCalculator): 최근 90일 동안 n일(배송 기간 + 여유 1일) 실제 소모의 95% 분위수.
 --   같은 방식으로 기준을 어림하고(rp) 그 배수로 실사 수량을 정한다
@@ -217,7 +222,7 @@ use AS (
   LEFT JOIN inventory_transaction t
          ON t.item_id = it.item_id AND t.txn_type IN ('SALE', 'CANCEL')
         AND t.occurred_at >= dd.d AND t.occurred_at < dd.d + 1
-  WHERE it.store_id = (SELECT store_id FROM a)
+  WHERE it.store_id IN (SELECT store_id FROM a)
   GROUP BY 1, 2
 ),
 win AS (
@@ -247,20 +252,23 @@ DELETE FROM purchase_order_item poi
 USING demo_a_target t
 WHERE poi.item_id = t.item_id AND t.kind = 'SHORT' AND poi.line_status <> 'RECEIVED';
 DELETE FROM purchase_order po
-WHERE po.store_id = (SELECT store_id FROM demo_s WHERE code = 'A')
+WHERE po.store_id IN (SELECT store_id FROM demo_s WHERE code = 'A')
   AND NOT EXISTS (SELECT 1 FROM purchase_order_item poi WHERE poi.purchase_order_id = po.purchase_order_id);
 UPDATE purchase_order po
 SET subtotal = x.subtotal, shipping_fee = CASE WHEN x.subtotal >= 50000 THEN 0 ELSE 3000 END,
     total_amount = x.subtotal + CASE WHEN x.subtotal >= 50000 THEN 0 ELSE 3000 END
 FROM (SELECT purchase_order_id, round(sum(quantity * unit_price)) AS subtotal FROM purchase_order_item GROUP BY 1) AS x
 WHERE po.purchase_order_id = x.purchase_order_id AND po.status = 'SHIPPING'
-  AND po.store_id = (SELECT store_id FROM demo_s WHERE code = 'A');
+  AND po.store_id IN (SELECT store_id FROM demo_s WHERE code = 'A');
 
 INSERT INTO stock_count (store_id, item_id, count_type, estimated_qty, counted_qty, counted_at, memo, created_at)
 SELECT it.store_id, t.item_id, 'COUNT',
        lc.counted_qty + COALESCE((SELECT sum(x.qty_delta) FROM inventory_transaction x
                                   WHERE x.item_id = t.item_id AND x.occurred_at > lc.counted_at AND x.occurred_at <= now() - interval '5 minutes'), 0),
-       t.qty, now() - interval '5 minutes', '시연 전 재고 조사', now() - interval '5 minutes'
+       t.qty - COALESCE((SELECT sum(x.qty_delta) FROM inventory_transaction x   -- 시연 기준 시각까지 미리 만든 판매만큼 더 (기본은 0)
+                         WHERE x.item_id = t.item_id AND x.occurred_at > now() - interval '5 minutes'
+                           AND x.occurred_at <= :'demo_stock_at'::timestamptz), 0),
+       now() - interval '5 minutes', '시연 전 재고 조사', now() - interval '5 minutes'
 FROM demo_a_target t JOIN item it ON it.item_id = t.item_id
 CROSS JOIN LATERAL (SELECT sc.counted_qty, sc.counted_at FROM stock_count sc
                     WHERE sc.item_id = t.item_id ORDER BY sc.counted_at DESC LIMIT 1) AS lc;

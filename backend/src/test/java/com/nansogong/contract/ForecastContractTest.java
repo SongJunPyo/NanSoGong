@@ -72,9 +72,9 @@ class ForecastContractTest {
         assertThat(response.menus().get(0).status()).isEqualTo("OK");
         assertThat(first.targetDate()).isEqualTo(LocalDate.of(2026, 11, 29));
         // Python 은 Decimal 을 "39.50" 처럼 문자열로 보낸다 → BigDecimal 로 받아져야 한다
-        assertThat(first.predictedQty()).isEqualByComparingTo("34.11");
-        assertThat(first.lowerQty()).isEqualByComparingTo("24.76");
-        assertThat(first.upperQty()).isEqualByComparingTo("52.59");
+        assertThat(first.predictedQty()).isEqualByComparingTo("32.76");
+        assertThat(first.lowerQty()).isEqualByComparingTo("21.73");
+        assertThat(first.upperQty()).isEqualByComparingTo("43.54");
         // drivers 는 JSONB 로 그대로 저장한다. 안쪽 객체(factors) · 목록(scheduleIds)도 읽혀야 한다
         assertThat(first.drivers()).containsEntry("method", "MODEL").containsEntry("trainedUntil", "2026-12-09")
                 .containsEntry("scheduleIds", List.of()).containsKey("factors");

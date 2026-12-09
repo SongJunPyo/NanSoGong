@@ -84,7 +84,7 @@ class AgentForecastClientTest {
         assertThat(result.errorCode()).isNull();
         assertThat(result.response().menus()).extracting(m -> m.menuId() + ":" + m.status())
                 .containsExactly("10:OK", "11:INSUFFICIENT_DATA");
-        assertThat(result.response().menus().get(0).forecasts().get(0).predictedQty()).isEqualByComparingTo("34.11");
+        assertThat(result.response().menus().get(0).forecasts().get(0).predictedQty()).isEqualByComparingTo("32.76");
 
         assertThat(AI.paths).containsExactly("/forecast");
         assertThat(AI.tokens).containsExactly(TOKEN);

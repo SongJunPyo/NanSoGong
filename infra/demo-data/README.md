@@ -22,32 +22,21 @@ prod 서버에는 CodeDeploy 가 배포할 때마다 이 폴더를 함께 깔아
 - **여러 번 실행해도 결과가 같게** 씁니다 (리허설 중 다시 넣을 수 있게)
   - 고정 ID 를 쓰고 `INSERT ... ON CONFLICT (id) DO NOTHING`
   - 또는 파일 맨 위에서 데모 매장의 데이터를 지우고 다시 넣기 (`DELETE FROM ... WHERE store_id = 1`)
-- 데모 대상은 `member.login_id`가 `demo-office` · `demo-campus` · `demo-home` · `demo-park` · `demo-station`인 계정과 그 매장이다. `00_reset.sql`도 이 다섯 계정의 데이터만 지운다.
-
-  | 코드 | 계정 | 매장 | 판매 패턴 |
-  |---|---|---|---|
-  | A | `demo-office` | 모닝컵 (오피스) | 평일 출근 · 점심 피크, 주말 · 휴가철 · 연말 감소 |
-  | B | `demo-campus` | 공강커피 (대학가) | 시험 기간 증가, 방학 감소 |
-  | C | `demo-home` | 오후의 디저트 (주거지) | 주말 · 단지 행사 증가, 오후 디저트 |
-  | D | `demo-park` | 한강피크닉 (공원 앞) | 주말 2배, 봄 · 가을 · 축제 증가, 겨울 · 장마 감소, 포장 85% |
-  | E | `demo-station` | 역전빵집 (역 앞 베이커리) | 평일 출근 · 퇴근 두 번 피크, 금요일 증가, 주말 · 공휴일 감소 |
-
-  `demo-park` · `demo-station` 비밀번호는 `demo-office` 와 같다 (같은 BCrypt 해시).
-- `demo-park` · `demo-station` 의 매장 · 메뉴 번호는 고정하지 않는다 (자동 번호). 모델이 학습 때 보지 못한 매장이라 예측은 같은 요일 평균(`BASELINE`)으로 나온다.
-- 🚨 **데모 매장 번호는 1 · 2 · 3, 기본 메뉴 번호는 1 ~ 23 으로 고정합니다** (`10_account_store.sql` · `30_menu_recipe.sql`, #348). 수요 예측 모델(`lgbm-v2`)이 매장 · 메뉴 번호를 피처로 쓰고, 학습 때 본 번호가 이것이기 때문입니다 (`ai/models/lgbm-v2/meta.json`). 번호가 다르면 모델 대신 같은 요일 평균(`BASELINE`)으로 예측합니다. 나중에 더한 메뉴(A 24 ~ 29번)는 `30_menu_recipe.sql` 의 메뉴 목록 맨 뒤에 붙여 1 ~ 23 번호를 바꾸지 않는다.
+- 데모 대상은 `member.login_id`가 `demo-office` · `demo-office2` ~ `demo-office5`인 계정 5개와 그 매장이다. 다섯 매장은 모두 같은 모닝컵이다 (심사위원마다 계정 하나). `00_reset.sql`은 이 다섯 계정과 예전 데모 계정(`demo-campus` · `demo-home` · `demo-park` · `demo-station`)의 데이터만 지운다.
+- 🚨 **매장 번호는 `demo-office` ~ `demo-office5` = 1 ~ 5, 기본 메뉴 번호는 매장마다 8개씩 1 ~ 40 으로 고정합니다** (`10_account_store.sql` · `30_menu_recipe.sql`, #348). 수요 예측 모델(`lgbm-v2`)이 매장 · 메뉴 번호를 피처로 쓰고, 학습 때 본 모닝컵 번호가 이것이기 때문입니다 (`ai/models/lgbm-v2/meta.json`). 번호가 다르면 모델 대신 같은 요일 평균(`BASELINE`)으로 예측합니다.
   - 🚨 그 번호를 데모가 아닌 행이 쓰고 있는 DB에서는 `10_account_store.sql` · `30_menu_recipe.sql` 이 실패하고 `load.sh` 가 **거기서 멈춥니다**. 그때는 `00_reset.sql` 이 이미 데모 데이터를 지운 뒤라 **데모 데이터가 모두 없는 상태**가 됩니다. `00_reset.sql`을 실행하기 전에 아래 두 쿼리가 **모두 0줄**인지 확인한다. 결과가 있으면 적재를 멈추고, 기존 매장·메뉴 정리 또는 현재 번호로 모델 재학습 중 어느 쪽으로 진행할지 팀과 결정한다.
 
     ```sql
-    SELECT store_id FROM store WHERE store_id <= 3
+    SELECT store_id FROM store WHERE store_id <= 5
       AND member_id NOT IN (
         SELECT member_id FROM member
-        WHERE login_id IN ('demo-office', 'demo-campus', 'demo-home')
+        WHERE login_id IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5', 'demo-campus', 'demo-home', 'demo-park', 'demo-station')
       );
 
-    SELECT menu_id FROM menu WHERE menu_id <= 23
+    SELECT menu_id FROM menu WHERE menu_id <= 40
       AND store_id NOT IN (
         SELECT s.store_id FROM store s JOIN member m ON m.member_id = s.member_id
-        WHERE m.login_id IN ('demo-office', 'demo-campus', 'demo-home')
+        WHERE m.login_id IN ('demo-office', 'demo-office2', 'demo-office3', 'demo-office4', 'demo-office5', 'demo-campus', 'demo-home', 'demo-park', 'demo-station')
       );
     ```
 
@@ -66,23 +55,36 @@ FROM generate_series(current_date - 56, current_date - 1, interval '1 day') AS d
 CROSS JOIN menu m WHERE m.store_id = 1;
 ```
 
-## 시연 매장 모닝컵 (A, `demo-office`)
+## 시연 매장 모닝컵 (A, `demo-office` ~ `demo-office5`)
 
-최종 시연 · 발표는 A 모닝컵으로 한다. 적재한 시각 기준으로 아래 상태가 된다.
+최종 시연 · 발표는 A 모닝컵으로 한다. 계정 5개(`demo-office` · `demo-office2` ~ `demo-office5`, 비밀번호 모두 같음)가 같은 매장 · 같은 3년 매출을 가진다. 매출은 `demo-office` 로 한 번 만들고 다른 매장에 그대로 복사한다 (`50_sales.sql`). 실제 토스 POS 는 `demo-office` 에만 연결한다. 적재한 시각 기준으로 매장마다 아래 상태가 된다.
 
 | 영역 | 상태 | 파일 |
 |---|---|---|
-| 메뉴 | 14개. 1 ~ 8번 + 나중에 더한 6개(24 ~ 29번: 카페모카 · 콜드브루라떼 · 복숭아아이스티 · 핫초코 · 딸기라떼 · 햄치즈샌드위치). 출시일이 서로 다르다 | `30_menu_recipe.sql` |
-| 품목 | 17개. 쇼핑몰(새벽곳간) 지정 상품 6개: 원두 · 우유 · 바닐라시럽 · 계란 · 아이스티파우더 · 딸기청 | `20_supplier_item.sql` |
+| 메뉴 | 8개 (실제 POS 와 같다). 음료 4: 아메리카노 · 카페라떼 · 바닐라라떼 · 콜드브루, 푸드 4: 에그샌드위치 · 크림치즈베이글 · 치즈케이크 · 초코쿠키. 옵션 샷 추가 | `30_menu_recipe.sql` |
+| 품목 | 12개. 쇼핑몰(새벽곳간) 지정 상품 4개: 원두 · 우유 · 바닐라시럽 · 계란 | `20_supplier_item.sql` |
 | 재고 | **부족 5개**: 우유(거의 바닥) · 바닐라시럽 · 계란(쇼핑몰) · 식빵 · 컵뚜껑(다온베이커리포장 전화 주문). 크림치즈 · 콜드브루원액은 넉넉히 남음. 나머지는 충분. 부족 품목에는 입고 예정 발주가 없다 | `60_inventory.sql` 8) |
 | 메뉴 개선 대상 | 콜드브루(콜드브루원액 21일 전 30% 인상 → 원가율 37%, 이익 12% 감소) · 치즈케이크(원가율 42%). 목표 원가율: 음료 30 · 우유 음료 32 · 디저트 38 | `20` · `30` |
-| 매출 | 월 2,700만 ~ 3,200만 원. 요일 · 시간대 · 공휴일 + 월 계절성, 메뉴 계절성(여름 콜드브루 · 아이스티, 겨울 핫초코 · 딸기라떼 12 ~ 3월), 신메뉴 출시 후 6주 동안 증가, 바닐라라떼 서서히 감소 | `50_sales.sql` |
-| 쿠폰 | 평일 오후 음료 1,000원 할인(4,000원 이상). 예산 15만 원(150장) 중 약 2/3 사용. 월 쿠폰 예산 30만 원 | `45_coupon.sql` |
+| 매출 | 월 2,700만 ~ 3,200만 원. 요일 · 시간대 · 공휴일 + 월 계절성, 메뉴 계절성(여름 콜드브루), 바닐라라떼 서서히 감소 | `50_sales.sql` |
+| 쿠폰 | 평일 13 ~ 18시 음료 4개 1,000원 할인(4,000원 이상). 예산 15만 원(150장) 중 약 2/3 사용. 월 쿠폰 예산 30만 원. POS 플러그인이 읽는 조건 키(`menuIds` · `discountType` · `discountValue` · `daysOfWeek` · `timeRanges`)도 넣는다 | `45_coupon.sql` |
 | 발주 추천 | 결정 전 발주 추천은 부족한 우유만 | `80_agent.sql` |
 
 - 재고 부족 기준은 서버가 매일 04:30과 서버 시작 때 다시 정한다. 적재 SQL은 같은 방식(최근 90일 n일 소모의 95% 분위수)으로 기준을 어림해서 실사 수량을 정한다. 넣은 뒤 서버를 다시 시작하거나 다음 날 재고 화면에서 부족 5개를 확인한다.
 - 금요일 · 토요일에 넣으면 서버가 주말 예측으로 기준을 낮춰 배송 0일 품목(식빵 · 컵뚜껑)이 부족에서 빠질 수 있다. 시연 전날(평일)에 넣는다.
 - 재고는 넣은 시각에 고정된다. 데모 매출은 미리 만든 값이라 넣은 뒤에 재고가 더 줄지 않는다.
+
+### 미래 판매 미리 만들기
+
+시연 전날 밤에 넣고 시연 시각까지 매출이 이어지게 하려면 날짜와 재고 기준 시각을 넘긴다.
+
+```bash
+DEMO_SALES_THROUGH=2026-12-10 DEMO_STOCK_AT='2026-12-10 15:00' bash infra/demo-data/load.sh local
+sudo DEMO_SALES_THROUGH=2026-12-10 DEMO_STOCK_AT='2026-12-10 15:00' bash /opt/nansogong/deploy/demo-data/load.sh aws   # prod (sudo 뒤에 둔다)
+```
+
+- `DEMO_SALES_THROUGH`: 이 날짜의 영업 끝까지 판매를 만든다. 매출 화면은 서버 현재 시각 전 주문만 보여 주므로 시각이 지나면서 매출이 늘어난다.
+- `DEMO_STOCK_AT`: A 의 부족 5개를 이 시각의 재고로 맞춘다. 적재 뒤 ~ 이 시각 사이 판매만큼 실사 수량을 더 잡는다.
+- 미래 주문은 쿠폰을 쓰지 않는다. 쿠폰 사용 한도는 시각과 관계없이 사용 기록을 세므로, 미리 쓰면 시연 중 실제 POS 쿠폰이 막힌다.
 
 ## 11월 말·12월 자금 캘린더 보완
 
@@ -100,6 +102,7 @@ CROSS JOIN menu m WHERE m.store_id = 1;
   - prod: 서버 EC2 에서 `sudo bash /opt/nansogong/deploy/demo-data/load.sh aws optional/12_toss_pos_real_link.sql`
   - 가맹점이 다르면 앞에 `PSQL_ARGS="-v merchant_id=…"` 를 붙인다 (prod 는 `sudo` 뒤).
 - 이 파일은 모닝컵 토스 연동의 `external_store_id` 를 실제 merchantId 로 바꾼다. 같은 merchantId 를 쓰던 다른 데모 매장 연동은 연결 해제한다 (`DISCONNECTED`, `RELEASED-…`, 키 삭제). 데모가 아닌 매장 연동이 쓰고 있으면 `integration_id` · `store_id` 를 보여 주고 멈춘다. 그 연결은 앱에서 직접 해제한다. 실제 POS 메뉴 이름 → 데모 메뉴 연결도 더한다. 데모 판매가 쓰는 `M001…` 연결과 `auth_ref` 는 그대로 둔다.
+- 실제 POS 는 `demo-office` 하나에만 연결한다 (가맹점 하나는 매장 하나에만 연결된다).
 - 그다음 사장님 앱(`demo-office`)에서 플러그인 키를 다시 발급해 POS 플러그인 설정에 넣는다. 키는 해시만 저장해서 SQL 로 넣을 수 없다.
 - 플러그인은 장바구니 메뉴 이름으로 메뉴를 찾는다. 실제 POS 에 메뉴를 더 만들면 파일의 이름 목록에 같은 이름으로 더한다.
 

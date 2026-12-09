@@ -429,7 +429,7 @@ class ExpenseFlowTest {
         String reset=java.nio.file.Files.readString(java.nio.file.Path.of("../infra/demo-data/00_expense_confirmation_reset.sql"));
         new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(tx->{
             Map<String,Long> demoStores=new HashMap<>();
-            for(String login:List.of("demo-office","demo-campus","demo-home")) {
+            for(String login:List.of("demo-office","demo-office2","demo-office3","demo-office4","demo-office5")) {
                 Member owner=members.findByLoginId(login).orElseGet(()->members.saveAndFlush(Member.create(login,"hash","데모","01000000000")));
                 Store shop=stores.saveAndFlush(Store.create(owner.getId(),"%09d8".formatted(owner.getId()),"데모","데모",LocalDate.of(2026,1,1)));
                 demoStores.put(login,shop.getId());
@@ -439,11 +439,11 @@ class ExpenseFlowTest {
                     demoStores.get("demo-office"),month,month.plusMonths(1).minusDays(1));
             expenses.confirmMonth(memberId,storeId,2026,11,ExpenseCategory.FEE,new ExpenseConfirmationRequest(ExpenseConfirmationStatus.CONFIRMED));
             jdbc.execute(fill);jdbc.execute(fill);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM expense_confirmation WHERE store_id=?",Integer.class,demoStores.get("demo-office"))).isEqualTo(5);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM expense_confirmation WHERE store_id=?",Integer.class,demoStores.get("demo-campus"))).isEqualTo(2);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM expense_confirmation WHERE store_id=?",Integer.class,demoStores.get("demo-home"))).isZero();
+            for(Long demoStore:demoStores.values()) {   // 데모 계정 다섯 개 모두 5개 분류 확인
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM expense_confirmation WHERE store_id=?",Integer.class,demoStore)).isEqualTo(5);
+            }
             jdbc.execute(reset);jdbc.execute(reset);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM expense_confirmation WHERE store_id IN (?,?,?)",Integer.class,demoStores.get("demo-office"),demoStores.get("demo-campus"),demoStores.get("demo-home"))).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM expense_confirmation WHERE store_id = ANY(?)",Integer.class,(Object)demoStores.values().toArray(Long[]::new))).isZero();
             assertThat(confirmationCount()).isEqualTo(1);
             tx.setRollbackOnly();
         });
