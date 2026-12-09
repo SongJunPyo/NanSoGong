@@ -147,6 +147,13 @@ public class Suggestion {
         }
     }
 
+    /** 아직 결정 전인 버전이면 확인 완료 처리 (메뉴 제안을 레시피 저장 · 메뉴 추가에 썼다). 대체 · 만료 등 다른 상태는 그대로 둔다 */
+    public void acknowledgeIfUndecided() {
+        if (status == SuggestionStatus.PENDING || status == SuggestionStatus.ON_HOLD || status == SuggestionStatus.NEEDS_FIX) {
+            status = SuggestionStatus.ACKNOWLEDGED;
+        }
+    }
+
     /** 이 메뉴 제안으로 앱 메뉴를 추가했다 (신메뉴 추천 '메뉴 추가하기', #133). 한 제안에 한 번만: 이미 있으면 부르는 쪽이 막는다 */
     public void markMenuAdded(Long menuId) {
         this.addedMenuId = menuId;

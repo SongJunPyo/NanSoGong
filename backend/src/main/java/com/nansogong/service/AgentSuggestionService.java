@@ -74,12 +74,14 @@ public class AgentSuggestionService {
     private final ObjectProvider<PurchasePlanService> purchasePlanService;
 
     /**
-     * 다른 도메인이 저장 결과에 제안을 연결하기 전에 확인한다 (#83 레시피 저장). 트랜잭션은 부르는 쪽에 묶인다.
-     * 없거나 다른 매장 제안 · 유형이 다름 · 업무 키가 다름(다른 대상의 제안)이면 400. 상태 · 최신 버전인지는 보지 않는다
-     * (화면이 보여 준 버전으로 저장한다, #78 결정).
+     * 다른 도메인이 저장 결과에 제안을 연결한다 (#83 레시피 저장). 트랜잭션은 부르는 쪽에 묶인다.
+     * 없거나 다른 매장 제안 · 유형이 다름 · 업무 키가 다름(다른 대상의 제안)이면 400. 최신 버전인지는 보지 않는다
+     * (화면이 보여 준 버전으로 저장한다, #78 결정). 결정 전 버전이면 확인 완료(ACKNOWLEDGED)로 바꾼다: 메뉴 제안은 승인 대기가 없어서
+     * 쓰고 나면 홈 · 제안 목록 · 알림의 검토 대기에서 빠져야 한다. 업무 키를 먼저 잠그고 읽는다 (AI 저장의 대체 처리와 겹쳐도 덮어쓰지 않게)
      */
-    @Transactional(readOnly = true)
-    public void checkLinkable(Long storeId, Long suggestionId, SuggestionType type, String workflowKey) {
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void linkSaved(Long storeId, Long suggestionId, SuggestionType type, String workflowKey) {
+        suggestionRepository.lockWorkflow(storeId, workflowKey);   // 다른 업무 키의 제안이면 아래에서 400 (잠근 키는 상관없는 키)
         Suggestion s = suggestionRepository.findById(suggestionId)
                 .filter(found -> found.getStoreId().equals(storeId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "제안을 찾을 수 없어요"));
@@ -89,6 +91,7 @@ public class AgentSuggestionService {
         if (!s.getWorkflowKey().equals(workflowKey)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "다른 대상의 제안이에요");
         }
+        s.acknowledgeIfUndecided();
     }
 
     /**
@@ -108,6 +111,9 @@ public class AgentSuggestionService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public AgentSuggestionResponse lockForMenuAdd(Long storeId, Long suggestionId, String workflowKey, SuggestionType type) {
+        // 제안 행보다 업무 키를 먼저 잠근다 (AI 저장 saveFromJob 과 같은 "업무 키 → 제안 행" 순서).
+        // 뒤의 레시피 저장은 메뉴 행 → 업무 키(linkSaved, 이미 잡은 잠금이라 바로 통과) 순서지만, 메뉴 행은 방금 만든 새 메뉴라 다른 쪽과 겹치지 않는다
+        suggestionRepository.lockWorkflow(storeId, workflowKey);
         return suggestionRepository.findByIdForUpdate(suggestionId)
                 .filter(s -> s.getStoreId().equals(storeId) && s.getWorkflowKey().equals(workflowKey) && s.getSuggestionType() == type)
                 .map(AgentSuggestionResponse::from)
@@ -150,7 +156,7 @@ public class AgentSuggestionService {
         Collection<SuggestionType> typeFilter = types == null || types.isEmpty() ? EnumSet.allOf(SuggestionType.class) : types;
         Collection<SuggestionStatus> statusFilter = statuses == null || statuses.isEmpty()
                 ? EnumSet.complementOf(EnumSet.of(SuggestionStatus.SUPERSEDED)) : statuses;
-        return suggestionRepository.findForOwner(storeId, typeFilter, statusFilter,
+        return suggestionRepository.findForOwner(storeId, typeFilter, statusFilter, MenuImproveCheckService.WORKFLOW_KEY_PREFIX,
                         PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), MAX_PAGE_SIZE)))
                 .map(AgentSuggestionResponse::from);
     }

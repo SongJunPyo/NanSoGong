@@ -115,7 +115,7 @@
 | 메뉴 | `MenuSearchTrendService.search(memberId, storeId, MenuSearchTrendRequest)` | 인증된 회원의 매장 권한을 확인하고 메뉴 후보 키워드의 상대 검색 관심도를 조회한다. 결과는 `MenuSearchTrendResponse`이며 원천·목업 여부·수집 시각·조회 기간을 포함한다. AI 제안 생성·메뉴 저장은 하지 않는다 |
 | 에이전트 | `AgentJobStartService.start(storeId, memberId, jobType, workflowKey, requestParams, input)` | AI 작업 시작 (#82) → `Started(AgentJobResponse, created)`. 같은 매장 · 종류 · 업무 키로 진행 중인 작업이 있으면 새로 만들지 않고 그 작업(`created=false`). 작업 행을 먼저 커밋하고 트랜잭션 밖에서 Python `POST /jobs` 에 넘긴다. 접수가 안 되면 작업을 `FAILED`(`error_code`)로 닫고 503(다시 하면 될 수 있음) · 500(Python 이 거절). 그사이 보고가 왔으면 닫지 않고 그 작업을 돌려준다. **트랜잭션 밖에서** 부른다. 매장 권한 · 대상 확인은 부르는 쪽이 한다. 발주 실행(`PURCHASE_EXECUTE`)은 받지 않는다 |
 | 에이전트 | `AgentJobStartService.findActive(storeId, jobType, workflowKey)` · `findRunning(storeId, jobType, workflowKey)` | 같은 매장 · 종류 · 업무 키로 진행 중인 작업 → `Optional<AgentJobResponse>`. `findActive` 는 시작 전 확인용으로 작업 행을 잠근다 (메뉴 개선 시작이 후보 검사보다 먼저 본다, #188). `findRunning` 은 화면 조회용으로 잠그지 않고, 기한이 지났는데 정리 전인 작업은 `FAILED` · `TIMED_OUT` 으로 보여 준다 (진행 중 작업 조회 API, #573 · #574). 매장 권한은 부르는 쪽이 확인한다. 발주 실행은 받지 않는다 |
-| 에이전트 | `AgentSuggestionService.checkLinkable(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결해도 되는지 확인 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 상태 · 최신 버전인지는 보지 않는다. 부르는 쪽 트랜잭션에 묶인다 |
+| 에이전트 | `AgentSuggestionService.linkSaved(storeId, suggestionId, SuggestionType, workflowKey)` | 저장 결과에 제안을 연결한다 (#83 레시피 저장). 없거나 다른 매장 · 유형이 다름 · 업무 키가 다름이면 400. 최신 버전인지는 보지 않는다. 결정 전(`PENDING` · `ON_HOLD` · `NEEDS_FIX`) 버전이면 확인 완료(`ACKNOWLEDGED`)로 바꾸고, 다른 상태는 그대로 둔다. 업무 키를 잠근 뒤 읽는다. 부르는 쪽 트랜잭션 안에서만 (밖이면 `IllegalTransactionStateException`) |
 | 메뉴 | `RecipeDraftService.checkNewMenuSuggestion(memberId, storeId, jobInput, payload)` | 신메뉴 추천 제안 저장 전 마지막 확인 (#133, 에이전트 제안 저장이 작업 입력 `request_params` 와 함께 부른다): 검증 실패 줄 · 새 재료 3개 이상 · 매장 품목 미사용 · 기존 기본 메뉴(판매 중지 · 삭제 포함)와 이름 같음(띄어쓰기 · 영문 대소문자 무시) · 작업 입력 `itemIds`(사장님이 고른 재료) 중 레시피에 없는 것이 있음(#480)이면 400 |
 | 에이전트 | `AgentSuggestionService.saveOwnerEdit(storeId, baseSuggestionId, SuggestionType, title, summary, payload, evidence, changeReason)` | 사장님이 고친 내용을 새 버전(`OWNER_EDITED` · `PENDING`)으로 저장 (#194). 업무 키를 잠근 뒤 고친 버전이 최신 · 검토 대기 · 보완 필요 · 보류인지, 같은 업무에 승인 버전 · 진행 중 AI 작업이 없는지 확인한다 (아니면 409, 없는 제안 · 다른 매장 · 다른 유형은 404). 결정 전 버전은 대체됨. 매장 권한 · 내용 검증은 부르는 쪽이 한다. **부르는 쪽은 트랜잭션 밖에서** 부른다 (앞에서 읽은 제안이 같은 영속성 컨텍스트에 남지 않게) |
 | 에이전트 | `AgentSuggestionService.findByWorkflow(storeId, workflowKey, SuggestionType)` | 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터). 신메뉴 추천 목록(#133)과 발주 신청(#463: 그 품목의 열린 추천안을 찾는다)이 부른다. 매장 권한은 부르는 쪽이 확인한다 |
@@ -140,10 +140,10 @@
 | 에이전트 | `AgentSuggestionService.latestDecidedId(storeId, SuggestionType, workflowKeyPrefix)` | 업무 키가 그 앞부분으로 시작하는 제안 가운데 가장 최근에 결정된(승인 · 반려) 번호 `Optional<Long>` (#305 · #463 발주 제안: 품목별 업무 키). 매장 권한은 부르는 쪽이 확인한다 |
 | 에이전트 | `AgentJobService.purchaseItemIdsOf(jobId)` | 발주 제안 작업이 맡은 품목 번호 (`request_params.itemIds`, 끝난 작업도). 없거나 발주 제안 작업이 아니면 빈 목록. 매장 권한은 부르는 쪽이 확인한다. 지금 부르는 곳은 없다 (품목 단위 작업(#463)이라 진행 중 작업에 없는 품목 `JOB_IN_PROGRESS` 가 없어졌다) |
 | 에이전트 | `AgentSuggestionService.list(memberId, storeId, types, statuses, pageable)` | 사장님 제안 목록 (#142) → `Page<AgentSuggestionResponse>`. 매장 권한 확인 후 긴급도 → 표시 순서 → 최근 순. 홈 브리핑이 결정 대기(`PENDING` · `NEEDS_FIX`) 5개를 읽는다
-| 에이전트 | `AgentHomeAnalysisService.view(memberId, storeId)` | 홈 AI 운영 분석 조회 (#165) → `AgentHomeAnalysisResponse`. 매장 권한 확인 후 가장 최근 완료 결과 · 오늘 진행 중 · 오늘 실패 작업 · 오래됨(`DATE_PASSED` · `DATA_CHANGED`. 홈 쪽 `dataAsOf` 와 발주 · 쿠폰 · 메뉴 제안(결정 포함)의 마지막 생성 · 변경 시각 중 늦은 값으로 본다, #369). 작업을 시작하지 않는다. 홈 브리핑의 `aiAnalysis` 가 부른다 ([홈 AI 운영 분석](#홈-ai-운영-분석-165))
+| 에이전트 | `AgentHomeAnalysisService.view(memberId, storeId)` | 홈 AI 운영 분석 조회 (#165) → `AgentHomeAnalysisResponse`. 매장 권한 확인 후 가장 최근 완료 결과 · 오늘 진행 중 · 오늘 실패 작업 · 오래됨(`DATE_PASSED` · `DATA_CHANGED`. 홈 쪽 `dataAsOf` 와 발주 · 쿠폰 · 메뉴 제안(결정 포함, 메뉴 개선 추천 제외)의 마지막 생성 · 변경 시각 중 늦은 값으로 본다, #369). 작업을 시작하지 않는다. 홈 브리핑의 `aiAnalysis` 가 부른다 ([홈 AI 운영 분석](#홈-ai-운영-분석-165))
 | 메뉴 | `MenuImproveCheckService.checkSuggestion(storeId, jobMenuId, payload)` | 메뉴 개선 추천 제안 저장 전 마지막 확인 (#185, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향 없음 또는 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름 또는 다른 기본 메뉴 이름과 같음이면 400 ([메뉴 개선 추천](#메뉴-개선-추천) 5). 메뉴 표만 읽는다 |
 | 에이전트 | `AgentSuggestionService.findByWorkflow(storeId, workflowKey, SuggestionType)` | 같은 업무 키 · 유형의 제안 버전 전부 (최근 것부터). 매장 권한은 부르는 쪽이 확인한다 |
-| 에이전트 | `AgentSuggestionService.lockForMenuAdd(storeId, suggestionId, workflowKey, SuggestionType)` · `markMenuAdded(storeId, suggestionId, menuId)` | 메뉴 추가 전 제안 행 잠금 · `added_menu_id` 기록 (#133). 부르는 쪽 트랜잭션 안에서만. 없거나 다른 매장 · 업무 키 · 유형이면 404, 이미 추가했으면 409 |
+| 에이전트 | `AgentSuggestionService.lockForMenuAdd(storeId, suggestionId, workflowKey, SuggestionType)` · `markMenuAdded(storeId, suggestionId, menuId)` | 메뉴 추가 전 업무 키 · 제안 행 잠금 · `added_menu_id` 기록 (#133). 부르는 쪽 트랜잭션 안에서만. 없거나 다른 매장 · 업무 키 · 유형이면 404, 이미 추가했으면 409 |
 | 에이전트 | `AgentSuggestionService.saveStockAlert(storeId, itemId, SuggestionUrgency, title, summary, payload, evidence)` | 재고 부족 알림 저장 (#142, 서버 규칙). 업무 키 `STOCK_ALERT:{itemId}`. 결정 전 최신 알림과 긴급도가 같고 소진 예상일(`payload.expectedDepletionDate`)이 당겨지지 않았으면 새 버전을 만들지 않고 그 번호를 준다. 긴급도가 바뀌거나 소진 예상일이 앞당겨지거나 처음 생기면 새 버전 · 결정 전 이전 버전 `SUPERSEDED` (소진 예상일이 미뤄지거나 없어진 것은 새 버전 사유가 아니다). 부르는 쪽 트랜잭션에 묶인다 |
 | 에이전트 | `AgentSuggestionService.expireStockAlert(storeId, itemId)` | 부족이 풀린 품목의 결정 전 알림을 `EXPIRED` 로 닫는다. 최신이 확인 · 반려한 알림이면 만료 버전을 하나 덧붙여 부족 구간을 닫는다. 닫은 수를 준다 |
 | 에이전트 | `AgentSuggestionService.openStockAlertItemIds(storeId)` | 결정 전이거나 확인 · 반려한 재고 부족 알림이 걸린 품목 번호들. 업무 키가 `STOCK_ALERT:{itemId}` 가 아닌 알림은 뺀다 |
@@ -727,6 +727,7 @@ UF-13 직접 주문 등록, UF-14 1 ~ 3단계와 끝내 안 온 수량의 정리
   - 줄마다 출처(`source`)는 지금은 항상 `OWNER` 다. 사장님이 초안을 얼마나 고쳤는지는 구현-6-9 에서 제안과 저장된 레시피를 비교해 계산한다.
   - 없거나 다른 매장 제안 · `MENU` 제안이 아님 · 옵션 메뉴 · 다른 메뉴의 초안이면 400 이고 아무것도 저장하지 않는다. 다른 메뉴인지는 업무 키(`recipe-draft:menu:{menuId}`)로 본다.
   - 제안의 상태 · 최신 버전인지는 보지 않는다. 화면이 보여 준 버전 그대로 연결한다.
+  - 연결한 제안이 결정 전(`PENDING` · `ON_HOLD` · `NEEDS_FIX`)이면 확인 완료(`ACKNOWLEDGED`)로 바꾼다. 승인 대기가 없는 제안이라 쓰고 나면 홈 · 제안 전체보기 · 알림의 검토 대기에서 빠진다. 대체 · 만료된 옛 버전은 상태를 바꾸지 않는다. 승인 기록(`approval`)은 남기지 않는다.
   - 다시 저장하면 새 행에는 그때 보낸 제안이 붙고, 닫힌 행은 그때 본 제안을 그대로 가진다.
 - 앱에 메뉴를 등록했다고 POS 판매를 시작하거나 자동 발주로 이어가지 않는다.
 - 카테고리 · 시즌 · 사이즈 · 온도 (UF-15)
@@ -772,8 +773,8 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
 5. 금액은 서버가 상세를 줄 때 지금 품목 · 단가로 다시 검증 · 계산한다. AI 가 만든 금액은 쓰지 않는다.
    - 원가 상태 `costStatus`: `COMPLETE` · `NEW_ITEMS`(새 재료) · `MISSING_COST`(단가 없음) · `INVALID`(재료 연결 · 단위 문제). `COMPLETE` 가 아니면 원가 · 추천 판매가는 `null` 이다.
    - **추천 판매가 = 원가 ÷ (목표 원가율 / 100), 100원 단위 반올림 (최소 100원).** 목표 원가율은 매장별 `menu_setting.target_cost_rate`(0 초과 100 이하), 없으면 30% 이고 `targetCostRateDefault: true` 로 알린다. 같은 카테고리 기존 메뉴(삭제 · 판매 중지 제외)의 가격 범위를 함께 준다.
-6. 메뉴 추가하기는 승인 대기 없이 메뉴(`source = AI_SUGGESTED`)와 레시피를 **한 트랜잭션**으로 저장하고 제안의 `added_menu_id` 를 채운다. 레시피 규칙은 [메뉴 · 레시피](#메뉴--레시피)와 같고, 레시피 행에는 그 제안이 `suggestion_id` 로 연결된다 (#78). 레시피 저장이 실패하면 메뉴도 남지 않는다.
-   - 제안 행을 먼저 잠가서 동시에 눌러도 메뉴는 하나만 생긴다. 이미 추가한 제안이면 그 메뉴를 200 으로 준다 (처음은 201).
+6. 메뉴 추가하기는 승인 대기 없이 메뉴(`source = AI_SUGGESTED`)와 레시피를 **한 트랜잭션**으로 저장하고 제안의 `added_menu_id` 를 채운다. 결정 전 제안이면 레시피 저장과 같이 확인 완료(`ACKNOWLEDGED`)가 된다. 레시피 규칙은 [메뉴 · 레시피](#메뉴--레시피)와 같고, 레시피 행에는 그 제안이 `suggestion_id` 로 연결된다 (#78). 레시피 저장이 실패하면 메뉴도 남지 않는다.
+   - 업무 키 · 제안 행을 먼저 잠가서 동시에 눌러도 메뉴는 하나만 생긴다. 이미 추가한 제안이면 그 메뉴를 200 으로 준다 (처음은 201).
 7. 추천 · 추가만으로 기존 메뉴 · 레시피 · 판매가 · 재고 · 발주 · POS 를 바꾸지 않는다. 메뉴 개선 추천은 [메뉴 개선 추천](#메뉴-개선-추천)에 있다. 세트 추천은 이 범위가 아니다 ([현재 범위 밖](#현재-범위-밖)).
 
 ## 메뉴 개선 추천
@@ -796,6 +797,7 @@ AI 신메뉴 추천 · 바로 추가(UF-16 2 ~ 5단계, 구현-4-5, #133)다. �
    - 저장 전 확인(`MenuImproveCheckService.checkSuggestion`, 에이전트 제안 저장이 부른다): 작업의 메뉴와 다름 · 개선 방향이 비었거나 1000자 초과 · 새 이름이 빈 글 · 100자 초과 · 지금 이름이나 다른 기본 메뉴(판매 중지 · 삭제 포함) 이름과 같음(띄어쓰기 · 영문 대소문자 무시)이면 400.
 6. 상세는 원가 · 이익을 **지금** 레시피 · 단가 · 목표 원가율로 다시 계산하고 **참고 판매가 = 지금 원가 ÷ (적용 목표 원가율 / 100), 100원 단위 반올림** ([신메뉴 추천](#신메뉴-추천) 5와 같은 계산)을 준다. 원가를 계산할 수 없게 됐으면 `current` · 참고 판매가는 `null` 이고 `excludedReason` 에 이유가 있다. 추천 당시 값은 `evidence` 에 그대로 있다.
 7. 추천 · 확인만으로 메뉴 · 레시피 · 판매가 · 재고 · POS 를 바꾸지 않는다. 승인 대기도 없다. 수정은 사장님이 메뉴 관리(UF-15)에서 직접 한다.
+   - 처리할 결정이 없으므로 [제안 목록](#ai-작업--제안-조회)(홈 · 제안 전체보기 · 알림), AI 분석에 넘기는 결정 대기 제안, 홈 AI 운영 분석의 오래됨 판단(제안 마지막 변경 시각)에 넣지 않는다. 업무 키 앞부분은 `MenuImproveCheckService.WORKFLOW_KEY_PREFIX` 하나로 정한다. 상태는 `PENDING` 그대로이고, 메뉴 개선 추천 화면(`…/improve-suggestions`)에서만 본다.
 8. **정기 자동 생성**(#193, `MenuImproveAutoJob`): 매일 05:00 (한국 시간) 기본 메뉴가 있는 모든 매장의 후보를 규칙 2 순서대로 보고, 새로 추천할 메뉴만 **매장당 3개까지** 시작한다 (규칙 3의 작업).
    - 정기 작업 스레드를 붙잡지 않게 전용 스레드에서 돈다. 서버가 여러 대여도 같은 회차는 한 번만 돈다 (ShedLock `menuImproveAuto`, 일찍 끝나도 30분 잠금 유지, 최대 50분).
    - 새로 추천할 메뉴 = 받은 추천이 없거나, 마지막 추천의 `evidence.target` 과 지금의 원가 · 목표 원가율이 다른 메뉴. 진행 중인 메뉴는 건너뛴다.
@@ -1094,6 +1096,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
     - 정렬은 고정이다: 긴급도(`URGENT` → `WARNING` → `NORMAL`) → 표시 순서(`priority` 작은 것부터) → 최근 순. 화면의 `sort` 는 쓰지 않는다.
     - `?type=` (여러 개 가능)으로 유형, `?status=` 로 상태를 거른다. 상태를 안 주면 대체된 옛 버전(`SUPERSEDED`)만 빼고 모두 준다 (승인된 지난 기록도 나온다). 홈 알림처럼 결정 전 것만 보려면 `?status=PENDING&status=NEEDS_FIX` 로 부른다.
     - 한 번에 최대 100개다. 더 큰 `size` 는 100 으로 줄인다.
+    - 메뉴 개선 추천(업무 키 `menu-improve:menu:{menuId}`)은 상태와 관계없이 넣지 않는다 ([메뉴 개선 추천](#메뉴-개선-추천) 7).
     - 남의 매장 주소는 403, 다른 매장 제안은 나오지 않는다.
 
 ## 카페 트렌드 키워드
@@ -1140,7 +1143,7 @@ POS 판매 메뉴 · 옵션을 앱 메뉴에 연결한다 (구현-1-14, UF-04 5 
 
 1. `scope: HOME`, 작업 입력 `{ scope, businessDate }`. 업무 키 `home-analysis:{yyyyMMdd}` (한국 날짜, 하루에 한 업무).
 2. 시작 `POST /api/stores/{storeId}/agent/home-analysis` (`AgentHomeAnalysisController`): 기존 서버 계약이며 현재 홈·전체 제안 화면에서는 시작·진행 조회를 호출하지 않는다. `refresh=false`는 오늘 작업이 하나도 없을 때만 새로 시작한다. `?refresh=true`(다시 분석)는 진행 중이 아니면 새로 시작한다. 새로 시작하면 202, 아니면 200. 응답은 브리핑 `aiAnalysis` 와 같은 모양. 자동 시작의 "오늘 작업 없음" 확인과 작업 생성은 업무 키 잠금(`AgentJobStartService.startIfNone`) 안에서 한다 (동시에 들어와 첫 작업이 접수에 실패해도 작업은 하나). 자동 시작이 AI 접수에 실패해도 200 (`failedJob`). 오류는 `{ code, message }`: 다시 분석의 접수 실패 503 · 500 `REQUEST_FAILED`, 남의 매장 403 `FORBIDDEN`.
-3. 맥락 내부 API `GET /internal/ai-jobs/{jobId}/home-analysis-context`: 운영 분석 · `scope: HOME` · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404). 홈 쪽 `HomeAnalysisContextService.context`([도메인 사이 메서드 계약](#도메인-사이-메서드-계약)) 값(`home`)에 이 매장의 결정 대기(`PENDING` · `NEEDS_FIX`) 발주 · 쿠폰 · 메뉴 제안 20개(`pendingSuggestions`)를 붙인다. `home.dataAsOf` 는 홈 쪽 값과 이 매장 발주 · 쿠폰 · 메뉴 제안(상태 · 개수 제한 없이 전부, 결정 포함)의 마지막 생성 · 변경 시각 중 늦은 값으로 바꿔 준다 (#369). 제안 시각은 제안 목록보다 먼저 읽는다. 홈 공개 응답을 그대로 넘기지 않는다.
+3. 맥락 내부 API `GET /internal/ai-jobs/{jobId}/home-analysis-context`: 운영 분석 · `scope: HOME` · 진행 중 · 요청자가 있는 작업만 (아니면 409, 없으면 404). 홈 쪽 `HomeAnalysisContextService.context`([도메인 사이 메서드 계약](#도메인-사이-메서드-계약)) 값(`home`)에 이 매장의 결정 대기(`PENDING` · `NEEDS_FIX`) 발주 · 쿠폰 · 메뉴 제안 20개(`pendingSuggestions`)를 붙인다. `home.dataAsOf` 는 홈 쪽 값과 이 매장 발주 · 쿠폰 · 메뉴 제안(상태 · 개수 제한 없이 전부, 결정 포함)의 마지막 생성 · 변경 시각 중 늦은 값으로 바꿔 준다 (#369). 둘 다 메뉴 개선 추천은 넣지 않는다 ([메뉴 개선 추천](#메뉴-개선-추천) 7). 제안 시각은 제안 목록보다 먼저 읽는다. 홈 공개 응답을 그대로 넘기지 않는다.
 4. 결과 `POST /internal/ai-jobs/{jobId}/home-analysis-result`: 요약 1 ~ 3줄 · 처리할 일(`URGENT` · `NORMAL`) · 제안 충돌 · 부족한 자료. 할 일은 발주 · 쿠폰 · 메뉴만 같은 유형의 이 매장 제안을 가리킬 수 있다 (입고 확인 · 재고 기록 확인 · 자료 확인은 가리키지 않는다). 매출 분석 결과 주소(`analysis-result`)와 따로다.
 5. **제안 충돌 검증**: Python 이 맥락을 보고 충돌(`STOCK_SHORTAGE` 부족 재료를 더 쓰는 제안 · `DUPLICATE` 겹치는 제안)을 표시하고, Spring 은 가리킨 제안이 이 매장의 발주 · 쿠폰 · 메뉴 제안인지만 본다. 충돌 표시는 승인을 막지 않는다. 쿠폰 승인 때의 재고 충돌 검사는 쿠폰 쪽(#227)이 맡는다.
 6. 조회는 홈 브리핑 `aiAnalysis` (`AgentHomeAnalysisService.view`): 가장 최근 완료 결과(오늘 것이 아닐 수 있다), 오늘 진행 중 작업, 오늘 마지막 작업이 실패했고 그 뒤 결과가 없으면 실패 작업. 할 일은 `URGENT` 먼저 정렬하고, 가리킨 제안의 지금 상태(`suggestionStatus`)를 붙인다. 충돌에는 상대 제안의 지금 상태(`relatedSuggestionStatus`)도 붙인다 (#369).
