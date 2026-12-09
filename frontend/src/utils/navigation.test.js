@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { activeTabForPath, tabMatchesPath } from './navigation.js'
+import { activeTabForPath, backTargetFor, parentPath, rememberScreen, tabMatchesPath } from './navigation.js'
 
 const tabs = [
   { to: '/inventory', label: '재고', also: ['/orders', '/receiving'] },
@@ -52,4 +52,99 @@ test('기존 프로모션·혜택 성과 경로는 금융보다 구체적인 혜
   }
   assert.equal(activeTabForPath(tabs, '/finance/funds')?.label, '금융')
   assert.equal(activeTabForPath(tabs, '/sales/costs/manage')?.label, '금융')
+})
+
+// routes.js 의 실제 경로 일부 (routes.js 는 화면 컴포넌트를 불러와 node 테스트에서 읽을 수 없다)
+const routePaths = [
+  '/', '/suggestions', '/onboarding/connect', '/onboarding/connect/auth',
+  '/promotions', '/promotions/:id', '/promotions/:id/edit', '/promotions/coupons/:id',
+  '/inventory', '/inventory/items/:id/edit', '/inventory/items/:id', '/inventory/adjust', '/inventory/adjust/discard',
+  '/orders/recommendation', '/orders/recommendation/:suggestionId', '/orders/recommendation/jobs/:jobId',
+  '/orders/queue', '/orders/checkout', '/orders', '/orders/:id', '/orders/:id/direct', '/receiving', '/corrections/new',
+  '/menu', '/menu/:id/edit', '/sales', '/sales/weekly-analysis', '/sales/costs', '/sales/costs/:expenseId/edit',
+  '/finance', '/benefits', '/benefits/performance', '/settings', '/settings/integrations', '/settings/integrations/malls',
+  '/settings/integrations/malls/:mallKey/callback',
+]
+
+test('화면 구조상 한 단계 위 화면을 찾는다', () => {
+  const cases = {
+    '/inventory/items/5/edit': '/inventory/items/5',
+    '/inventory/items/new/edit': '/inventory',
+    '/menu/new/edit': '/menu',
+    '/inventory/items/5': '/inventory',
+    '/inventory/adjust/discard': '/inventory/adjust',
+    '/orders/queue': '/orders',
+    '/orders/7/direct': '/orders/7',
+    '/menu/3/edit': '/menu',
+    '/sales/costs/9/edit': '/sales/costs',
+    '/settings/integrations/malls/coupang/callback': '/settings/integrations/malls',
+    '/onboarding/connect/auth': '/onboarding/connect',
+  }
+  for (const [path, parent] of Object.entries(cases)) assert.equal(parentPath(path, routePaths), parent, path)
+})
+
+test('주소의 고정 칸을 매개변수 화면으로 오인하지 않는다', () => {
+  // '/orders/recommendation/jobs' 는 '/orders/recommendation/:suggestionId' 모양이지만 제안 상세가 아니다
+  assert.equal(parentPath('/orders/recommendation/jobs/12', routePaths), '/orders/recommendation')
+  assert.equal(parentPath('/orders/recommendation/12', routePaths), '/orders/recommendation')
+})
+
+test('같은 화면의 두 주소는 하단 탭 주소로, 주소로 알 수 없는 화면은 정한 위 화면으로 간다', () => {
+  assert.equal(parentPath('/sales/weekly-analysis', routePaths), '/finance')
+  assert.equal(parentPath('/promotions/latte', routePaths), '/benefits')
+  assert.equal(parentPath('/promotions/latte/edit', routePaths), '/promotions/latte')
+  assert.equal(parentPath('/promotions/coupons/7', routePaths), '/benefits/performance')
+  assert.equal(parentPath('/orders/checkout', routePaths), '/orders/queue')
+  assert.equal(parentPath('/receiving', routePaths), '/orders')
+  assert.equal(parentPath('/corrections/new', routePaths), '/receiving')
+})
+
+test('첫 단계 화면 · 없는 주소는 위 화면이 없다', () => {
+  for (const path of ['/suggestions', '/onboarding/connect', '/inventory', '/nope/1']) {
+    assert.equal(parentPath(path, routePaths), undefined, path)
+  }
+})
+
+test('← 는 위 화면이 바로 앞 기록이면 기록을 되돌리고, 아니면 위 화면으로 간다', () => {
+  const at = (key, pathname) => ({ key, pathname })
+  // 재고 → 품목 상세 → 품목 수정
+  rememberScreen('POP', at('a', '/inventory'), at('a', '/inventory'), routePaths)
+  rememberScreen('PUSH', at('a', '/inventory'), at('b', '/inventory/items/5'), routePaths)
+  rememberScreen('PUSH', at('b', '/inventory/items/5'), at('c', '/inventory/items/5/edit'), routePaths)
+  assert.equal(backTargetFor('c'), -1)
+  assert.equal(backTargetFor('b'), -1)
+  // 메뉴 화면의 알림에서 품목 상세로 바로 들어오면 재고로
+  rememberScreen('PUSH', at('m', '/menu'), at('d', '/inventory/items/6'), routePaths)
+  assert.equal(backTargetFor('d'), '/inventory')
+  // 품목 상세가 자기 자리를 다른 품목 상세로 바꾸면 앞 기록(재고)을 물려받는다
+  rememberScreen('REPLACE', at('b', '/inventory/items/5'), at('e', '/inventory/items/8'), routePaths)
+  assert.equal(backTargetFor('e'), -1)
+  // 기록을 되돌려 돌아와도 그 칸의 앞 기록을 기억한다
+  rememberScreen('POP', at('c', '/inventory/items/5/edit'), at('b', '/inventory/items/5'), routePaths)
+  assert.equal(backTargetFor('b'), -1)
+  // 같은 화면의 다른 주소(/promotions)에서 왔으면 위 화면(/benefits)과 같은 곳으로 본다
+  rememberScreen('PUSH', at('e', '/inventory/items/8'), at('p', '/promotions'), routePaths)
+  rememberScreen('PUSH', at('p', '/promotions'), at('q', '/promotions/latte'), routePaths)
+  assert.equal(backTargetFor('q'), -1)
+  // 새로고침 뒤처럼 기억이 없으면 위 화면으로, 위 화면도 없으면 바로 전 화면으로
+  assert.equal(backTargetFor('unknown'), -1)
+  rememberScreen('POP', at('r', '/inventory/items/9'), at('r', '/inventory/items/9'), routePaths)
+  assert.equal(backTargetFor('r'), '/inventory')
+})
+
+test('뒤로 갔다가 ← 로 앞 칸을 바꾸고 다시 앞으로 오면 바뀐 앞 칸을 본다', () => {
+  const at = (key, pathname) => ({ key, pathname })
+  // 메뉴 → 품목 상세(b2) → 품목 수정(c2)
+  rememberScreen('PUSH', at('m2', '/menu'), at('b2', '/inventory/items/5'), routePaths)
+  rememberScreen('PUSH', at('b2', '/inventory/items/5'), at('c2', '/inventory/items/5/edit'), routePaths)
+  // 폰 뒤로가기로 품목 상세 → 헤더 ← 가 품목 상세 칸을 재고로 바꾼다 → 폰 앞으로 가기로 품목 수정
+  rememberScreen('POP', at('c2', '/inventory/items/5/edit'), at('b2', '/inventory/items/5'), routePaths)
+  rememberScreen('REPLACE', at('b2', '/inventory/items/5'), at('i2', '/inventory'), routePaths)
+  rememberScreen('POP', at('i2', '/inventory'), at('c2', '/inventory/items/5/edit'), routePaths)
+  assert.equal(backTargetFor('c2'), '/inventory/items/5')
+})
+
+test('위 화면이 없는 화면을 앱의 첫 기록으로 열었으면 ← 는 홈으로', () => {
+  rememberScreen('POP', { key: 'default', pathname: '/suggestions' }, { key: 'default', pathname: '/suggestions' }, routePaths)
+  assert.equal(backTargetFor('default'), '/')
 })

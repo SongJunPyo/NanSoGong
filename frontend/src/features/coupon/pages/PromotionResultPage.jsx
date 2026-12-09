@@ -1,4 +1,4 @@
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, Eyebrow, H1, H2, KV, P, Stepper } from '@/components/common/ui'
 import { DoneCheck } from '@/components/ui/agent-steps'
@@ -14,10 +14,8 @@ import { POS_SYNC_LABEL, POS_SYNC_STEPS, periodText, posSyncedAtText, posSyncVie
 export default function PromotionResultPage() {
   const { id } = useParams()
   const { memberId, sessionEpoch, storeId } = useCouponReadScope()
-  // 뒤로가기는 들어온 화면으로 (승인 완료 · 쿠폰 관리). 주소로 바로 열어 돌아갈 화면이 없으면 쿠폰 목록으로
-  const location = useLocation()
   return (
-    <Screen title="POS 반영 결과" backTo={location.key === 'default' ? '/promotions' : undefined}>
+    <Screen title="POS 반영 결과">
       {!memberId || !storeId ? <Card><P>로그인하고 매장을 선택하면 결과를 볼 수 있어요.</P><Link to="/" className="font-bold text-woori-deep underline">홈으로</Link></Card>
         : <PosResult key={`${memberId}:${sessionEpoch}:${storeId}:${id}`} couponId={id} />}
     </Screen>

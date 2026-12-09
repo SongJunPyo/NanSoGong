@@ -5,7 +5,7 @@ import { HeaderNotifications } from '@/components/home/HomeNotifications'
 import HeaderContext from '@/components/common/HeaderContext'
 import StoreSwitcher from '@/components/common/StoreSwitcher'
 import ScreenPullToRefresh from '@/components/common/ScreenPullToRefresh'
-import { activeTabForPath } from '@/utils/navigation'
+import { activeTabForPath, backTargetFor } from '@/utils/navigation'
 import AiFeatureAssistant from '@/components/assistant/AiFeatureAssistant'
 import AiJobAlerts from '@/components/assistant/AiJobAlerts'
 import { useStoreScope } from '@/hooks/useStoreScope'
@@ -40,9 +40,16 @@ function HeaderIcon({ to, label, icon: Icon, count = 0, countLabel }) {
 /** 본문과 분리된 흰색 고정 헤더. */
 export function Header({ title, showTitle = true, eyebrow, back = true, backTo, settings = false, actions }) {
   const navigate = useNavigate()
+  const { key } = useLocation()
   const storeHeader = Boolean(!showTitle && eyebrow)
+  // 화면 구조상 위 화면으로 간다. 지금 화면 기록을 위 화면으로 바꿔, 폰의 뒤로가기로 이 화면에 다시 오지 않게 한다
+  const goBack = () => {
+    const to = backTo ?? backTargetFor(key)
+    if (to === -1) navigate(-1)
+    else navigate(to, { replace: true })
+  }
   const backButton = back && (
-    <button type="button" aria-label="뒤로" onClick={() => (backTo ? navigate(backTo, { replace: true }) : navigate(-1))} className="-ml-1 p-1 text-ink">
+    <button type="button" aria-label="뒤로" onClick={goBack} className="-ml-1 p-1 text-ink">
       <ChevronLeft size={24} strokeWidth={2.2} />
     </button>
   )

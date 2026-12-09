@@ -1,5 +1,6 @@
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
-import { Suspense, useEffect } from 'react'
+import { Suspense, useEffect, useRef } from 'react'
+import { rememberScreen } from '@/utils/navigation'
 import App from '@/App'
 import { DesktopNav } from '@/components/common/layout'
 import { ROUTES } from '@/routes'
@@ -52,6 +53,7 @@ export default function AppRouter() {
     <BrowserRouter>
       <div className="min-h-dvh bg-[#f2f3f5]">
         <ScrollToTop />
+        <RememberScreens />
         <AppLayout />
       </div>
       <Toaster />
@@ -67,6 +69,20 @@ function ScrollToTop() {
   useEffect(() => {
     if (type !== 'POP') window.scrollTo(0, 0)
   }, [pathname, type])
+  return null
+}
+
+const ROUTE_PATHS = ROUTES.map(([, path]) => path)
+
+/** 헤더 ← 가 위 화면으로 갈지 기록을 되돌릴지 정하도록, 화면을 옮길 때마다 앞 화면을 기억한다 */
+function RememberScreens() {
+  const location = useLocation()
+  const type = useNavigationType()
+  const last = useRef(location)
+  useEffect(() => {
+    rememberScreen(type, last.current, location, ROUTE_PATHS)
+    last.current = location
+  }, [location, type])
   return null
 }
 
