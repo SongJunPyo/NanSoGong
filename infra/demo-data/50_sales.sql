@@ -130,6 +130,10 @@ WITH d AS (
            WHERE sc.store_id = s.store_id
              AND current_date - n >= sc.start_at::date AND current_date - n < sc.end_at::date
            ORDER BY (sc.schedule_type = 'EXAM') DESC LIMIT 1) AS sched,
+         (SELECT sc.expected_impact FROM schedule sc                               -- E 는 OTHER 일정의 증가 · 감소로 나눈다
+           WHERE sc.store_id = s.store_id
+             AND current_date - n >= sc.start_at::date AND current_date - n < sc.end_at::date
+           ORDER BY (sc.schedule_type = 'EXAM') DESC LIMIT 1) AS sched_impact,
          random() AS r_shock
   FROM demo_s s CROSS JOIN generate_series(current_date - :'demo_sales_through'::date,
                                            current_date - :'demo_sales_from'::date) AS n
