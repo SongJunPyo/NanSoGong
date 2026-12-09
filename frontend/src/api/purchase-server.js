@@ -96,6 +96,12 @@ export function createPurchaseApi(request) {
      */
     confirmReceipt: (storeId, purchaseOrderId, lines, key) =>
       request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/receipts`, { ...json('POST', { lines }), headers: { 'Idempotency-Key': key } }),
+    /** 안 온 수량 정리 (`POST …/{id}/lines/{lineId}/close`): 그 품목의 남은 수량을 더 받지 않는다. reason 필수 (255자). 응답은 발주 상세 */
+    closeLine: (storeId, purchaseOrderId, lineId, reason) =>
+      request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/lines/${encodeURIComponent(lineId)}/close`, json('POST', { reason })),
+    /** 발주 취소 (`POST …/{id}/cancel`): 기록에서만 끝낸다 (실제 거래처 주문은 취소하지 않는다). reason 선택 (240자). 응답은 발주 상세 */
+    cancelOrder: (storeId, purchaseOrderId, reason = null) =>
+      request(`${orders(storeId)}/${encodeURIComponent(purchaseOrderId)}/cancel`, json('POST', { reason })),
     /**
      * 발주 목록 (`GET …/purchase-orders`, 최근 등록순 한 페이지). statuses 를 주면 그 상태만.
      * 응답 Page { content[{ id, supplierName, orderMethod, status, paymentStatus, totalAmount, expectedArrival, … }] }

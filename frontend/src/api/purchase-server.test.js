@@ -113,3 +113,13 @@ test('입고 확정 HTTP 계약: 주소 · 본문 · Idempotency-Key', async () 
   assert.equal(calls[0].options.headers['Idempotency-Key'], 'key-1')
   assert.deepEqual(JSON.parse(calls[0].options.body), { lines })
 })
+
+test('안 온 수량 정리 · 발주 취소 HTTP 계약: 주소 · 본문', async () => {
+  const { api, calls } = setup()
+  await api.closeLine(11, 5, 3, '품절')
+  await api.cancelOrder(11, 5)
+  assert.deepEqual(calls.map(({ url, options }) => [options.method, url, options.body]), [
+    ['POST', '/api/stores/11/purchase-orders/5/lines/3/close', '{"reason":"품절"}'],
+    ['POST', '/api/stores/11/purchase-orders/5/cancel', '{"reason":null}'],
+  ])
+})
