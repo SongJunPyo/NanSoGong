@@ -65,7 +65,8 @@ const JOB_ACTIVE = ['PENDING', 'RUNNING', 'WAITING_AUTH']
 
 /**
  * AI 작업 진행 (GET …/agent/jobs/{id}) → running · done(suggestionId) · failed(errorCode)
- *   SUCCEEDED 는 제안을 저장했을 때만 온다. 후보가 없으면 FAILED · GENERATION_FAILED, 검증 실패는 VALIDATION_FAILED (contracts/purchase-suggest)
+ *   SUCCEEDED 는 제안을 저장했을 때만 온다. 후보가 없으면 FAILED · GENERATION_FAILED, 검증 실패는 VALIDATION_FAILED,
+ *   조회가 멈추면 MALL_AUTH_REQUIRED(쇼핑몰 로그인 필요) · LOOKUP_FAILED(조회 오류) (contracts/purchase-suggest)
  *   성공인데 제안 번호가 없으면 화면이 멈추지 않게 실패로 본다
  */
 export function jobView(job) {
@@ -75,11 +76,20 @@ export function jobView(job) {
 }
 
 /**
- * 작업 실패 문구 (실패 코드별)
+ * 작업 실패 문구 (실패 코드별) → { title, description, reconnect }
+ *   상품 조회가 멈춘 실패는 원인을 나눈다: MALL_AUTH_REQUIRED 쇼핑몰 로그인 필요(reconnect = 쇼핑몰 다시 연결 버튼) · LOOKUP_FAILED 조회 오류.
+ *   GENERATION_FAILED 는 살 수 있는 후보가 없음 (NO_PLAN)
  *   regenerated: 다시 추천받기 (원래 추천은 그대로 남는다)
- *   alternatives: 대안 추천 받기. 대안을 못 찾아도 주 거래처 추천(단골 가게 줄 · 지정 상품)은 그대로 남는다 (GENERATION_FAILED = 넣을 후보 없음 NO_PLAN 포함)
+ *   alternatives: 대안 추천 받기. 대안을 못 찾아도 주 거래처 추천(단골 가게 줄 · 지정 상품)은 그대로 남는다
  */
 export function jobFailText(errorCode, { alternatives = false, regenerated = false } = {}) {
+  const kept = alternatives ? '주 거래처 추천은 그대로 있어요. ' : regenerated ? '원래 추천은 그대로 있어요. ' : ''
+  if (errorCode === 'MALL_AUTH_REQUIRED') {
+    return { title: '쇼핑몰 로그인이 풀려서 멈췄어요', description: `${kept}쇼핑몰 연결 화면에서 [다시 연결]을 누른 뒤 다시 찾아 주세요.`, reconnect: true }
+  }
+  if (errorCode === 'LOOKUP_FAILED') {
+    return { title: '쇼핑몰 상품을 불러오지 못해 멈췄어요', description: `${kept}잠시 뒤 다시 찾아 주세요. 계속 같으면 품목의 주로 사는 곳(쇼핑몰) 설정을 확인해 주세요.` }
+  }
   // 다시 추천받기: 못 찾아도 원래 추천이 그대로 남는다 (도착 예정일이 지났으면 승인은 거절되니 잠시 뒤 다시 추천받는다)
   if (regenerated) {
     return {
@@ -93,7 +103,7 @@ export function jobFailText(errorCode, { alternatives = false, regenerated = fal
       : { title: '대신 살 곳을 찾다가 멈췄어요', description: '주 거래처 추천은 그대로 있어요. 잠시 뒤 다시 찾아보거나 주 거래처 추천으로 주문해 주세요.' }
   }
   if (errorCode === 'GENERATION_FAILED') {
-    return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 쇼핑몰 조회가 멈췄어요. 잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }
+    return { title: '살 수 있는 후보를 찾지 못했어요', description: '품절이거나 조건에 맞는 상품이 없었어요. 잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }
   }
   if (errorCode === 'TIMED_OUT') return { title: '후보를 찾다가 멈췄어요', description: '시간이 너무 오래 걸렸어요. 다시 [발주 추천 받기]를 눌러 주세요.' }
   return { title: '후보를 찾다가 멈췄어요', description: '잠시 뒤 품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요.' }

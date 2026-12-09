@@ -32,6 +32,12 @@ test('발주 추천은 제안 번호가 있어야 도착 알림이고, 없으면
   const noSuggestion = aiJobNotice('PURCHASE', { jobId: 22, status: 'SUCCEEDED' })
   assert.equal(noSuggestion.title, 'AI가 살 곳을 찾지 못했어요')
   assert.equal(noSuggestion.link, '/inventory')
+  // 상품 조회가 멈춘 실패는 "찾지 못했어요"가 아니라 원인을 알린다. 로그인 필요면 쇼핑몰 연결 화면으로
+  const auth = aiJobNotice('PURCHASE', { jobId: 23, status: 'FAILED', errorCode: 'MALL_AUTH_REQUIRED' })
+  assert.deepEqual([auth.title, auth.link], ['쇼핑몰 로그인이 풀려서 멈췄어요', '/settings/integrations/malls'])
+  const lookup = aiJobNotice('PURCHASE', { jobId: 24, status: 'FAILED', errorCode: 'LOOKUP_FAILED' })
+  assert.deepEqual([lookup.title, lookup.link], ['쇼핑몰 상품을 불러오지 못해 멈췄어요', '/inventory'])
+  assert.equal(aiJobNotice('PURCHASE', { jobId: 25, status: 'FAILED', errorCode: 'GENERATION_FAILED' }).title, 'AI가 살 곳을 찾지 못했어요')
   assert.equal(aiJobFinished('PURCHASE', { status: 'RUNNING' }), false)
   assert.equal(aiJobFinished('PURCHASE', { status: 'FAILED' }), true)
 })

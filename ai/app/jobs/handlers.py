@@ -21,6 +21,7 @@ from app.graphs import coupon, home_analysis, menu_improve, purchase, purchase_e
 from app.graphs.recipe import ENTRY_NODE, GRAPH_VERSION, DraftWriter, RecipeOutcome, build_recipe_graph
 from app.item_lookups import ItemLookups
 from app.models.coupon import CouponJobInput
+from app.models.executor import ResultErrorCode
 from app.models.home_analysis import HomeAnalysisJobInput
 from app.models.job import JobErrorCode, JobStatus, JobType
 from app.models.menu_improve import MenuImproveJobInput
@@ -215,6 +216,10 @@ class CouponSuggestHandler:
         raise ValueError(f"쿠폰 그래프가 결과 없이 끝났습니다: {outcome!r}")
 
 
+# 발주 제안 조회 중단 이유(실행기 결과 오류 코드) 중 쇼핑몰 로그인이 필요한 것. 그 밖(LOOKUP_ERROR 등)은 조회 오류
+AUTH_STOP_REASONS = {ResultErrorCode.AUTH_REQUIRED.value, ResultErrorCode.SESSION_EXPIRED.value}
+
+
 class PurchaseSuggestHandler:
     """발주 제안: 품목 하나의 후보 목록 (#460). 품목 · 거래처는 그래프가 맥락에서 읽는다.
 
@@ -250,10 +255,12 @@ class PurchaseSuggestHandler:
             return JobResult(JobStatus.SUCCEEDED, suggestion_id=state["suggestion_id"])
         if outcome == purchase.PurchaseOutcome.VALIDATION_FAILED:
             return JobResult(JobStatus.FAILED, error_code=JobErrorCode.VALIDATION_FAILED.value)
-        # 조회 중단(로그인 필요 · 조회 오류) · 넣을 후보 없음은 전용 실패 코드가 없다. 어느 쪽인지와 그 이유는 이 로그에만 남는다 (코드만)
+        # 조회 중단은 로그인 필요와 조회 오류를 나눠 보고한다 (화면이 "쇼핑몰 다시 연결" · "잠시 뒤 다시"를 안내). 후보 없음은 GENERATION_FAILED
         if outcome == purchase.PurchaseOutcome.LOOKUP_STOPPED:
-            logger.warning("작업 %s: 상품 조회가 멈춰 발주 제안을 만들지 못함 (%s)", state["job_id"], state.get("stop_reason"))
-            return JobResult(JobStatus.FAILED, error_code=JobErrorCode.GENERATION_FAILED.value)
+            reason = state.get("stop_reason")
+            logger.warning("작업 %s: 상품 조회가 멈춰 발주 제안을 만들지 못함 (%s)", state["job_id"], reason)
+            code = JobErrorCode.MALL_AUTH_REQUIRED if reason in AUTH_STOP_REASONS else JobErrorCode.LOOKUP_FAILED
+            return JobResult(JobStatus.FAILED, error_code=code.value)
         if outcome == purchase.PurchaseOutcome.NO_PLAN:
             designated = (state.get("designated") or {}).get("outcome")
             dropped = [candidate["code"] for candidate in state.get("dropped", [])]
