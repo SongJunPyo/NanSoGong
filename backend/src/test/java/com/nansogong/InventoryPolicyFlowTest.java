@@ -265,6 +265,32 @@ class InventoryPolicyFlowTest {
         assertThat(num(basis, "expectedUse")).isEqualByComparingTo("30750");
         assertThat((BigDecimal) policyRow(milk).get("reorder_point")).isEqualByComparingTo("32550");
         assertThat(basis.get("filledMenus")).isEqualTo(List.of(Map.of("menuId", chestnut.intValue(), "dailyQty", 15, "source", "OWNER")));
+
+        // 목표도 같은 몫으로 채운다: 9일 = 라떼 72,000 + 밤라떼 15잔 × 1.5 × 100ml × 9일 20,250 + 여유 6,000 = 98,250
+        //   → 하한 = 검토 기준 32,550 + 92,250 ÷ 9 × 7 = 104,300 으로 올린다
+        assertThat((BigDecimal) policyRow(milk).get("target_qty")).isEqualByComparingTo("104300");
+        assertThat(num(basis, "targetRaisedFrom")).isEqualByComparingTo("98250");
+        assertThat(basis).containsEntry("targetFilledMenus", List.of(chestnut.intValue())).doesNotContainKey("menusWithoutForecast");
+    }
+
+    @Test
+    void 예측이_전혀_없는_새_품목도_하루_예상_판매량으로_목표를_정한다() {
+        // 새 품목을 새 메뉴만 쓴다: 예측 · 판매 기록이 하나도 없고 사장님이 넣은 하루 예상 값만 있다
+        Long paste = item(storeId, "밤페이스트", ItemUnit.G, supplier(storeId, "밤유통", 2));
+        Long chestnut = menu(storeId, "밤라떼");
+        recipe(chestnut, paste, "30");
+        jdbc.update("update menu set expected_daily_sales = 10 where menu_id = ?", chestnut);
+        jdbc.update("update item set expected_daily_use = 300 where item_id = ?", paste);   // 판매 기록 0일: 검토 기준은 이 값으로 정한다
+
+        inventoryPolicyService.refresh(storeId);
+
+        Map<String, Object> row = policyRow(paste);
+        assertThat(row.get("reorder_point")).isNotNull();
+        // 9일 예상 소모 = 10잔 × 1.5 × 30g × 9일 = 4,050 (여유 재고 몫은 배수에 들어 있다) → 하한(검토 기준 + 7일 치 3,150)과 큰 쪽
+        BigDecimal floor = ((BigDecimal) row.get("reorder_point")).add(new BigDecimal("3150"));
+        assertThat((BigDecimal) row.get("target_qty")).isEqualByComparingTo(floor.max(new BigDecimal("4050")));
+        assertThat(basis(paste)).containsEntry("targetFilledMenus", List.of(chestnut.intValue())).doesNotContainKey("targetReason");
+        assertThat((List<?>) basis(paste).get("dailyUse")).hasSize(14);   // 소진 예상일도 이 몫으로 구한다
     }
 
     @Test

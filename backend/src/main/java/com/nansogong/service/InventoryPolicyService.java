@@ -226,6 +226,7 @@ public class InventoryPolicyService {
         Map<String, Object> forecastSource = forecastSource(rows);
         History history = history(storeId, from, menuIds);
         Map<Long, Fill> fills = fills(storeId, menuIds, forecastsByMenu, from, history.lastComplete());
+        Map<Long, Map<LocalDate, DailyForecast>> targetForecasts = filledForecasts(forecastsByMenu, fills, from, horizon);
         Map<Long, LocalDate> newMenus = new HashMap<>();   // 예측 없는 신메뉴 → 첫 판매일 (아직 안 팔렸으면 null)
         fills.forEach((menuId, fill) -> {
             if (fill.isNew()) {
@@ -278,8 +279,15 @@ public class InventoryPolicyService {
                 if (!expected.filledMenus().isEmpty()) {
                     basis.put("filledMenus", expected.filledMenus());
                 }
-                // 목표 확보 수량 · 날별 예상 소모는 부족 기준과 따로 계산한다: 목표를 못 구해도 부족 기준은 정한다
-                Result target = InventoryPolicyCalculator.calculate(usage, forecastsByMenu, from, leadTime, item.getOrderCycleDays(), at);
+                // 목표 확보 수량 · 날별 예상 소모는 부족 기준과 따로 계산한다: 목표를 못 구해도 부족 기준은 정한다.
+                // 예측이 빈 날은 부족 기준과 같은 채울 값으로 메운다 (신메뉴가 하루 예상 판매량만으로 부족이 되면 목표도 있어야 한다)
+                Result target = InventoryPolicyCalculator.calculate(usage, targetForecasts, from, leadTime, item.getOrderCycleDays(), at);
+                List<Long> targetFilled = usage.entrySet().stream()
+                        .filter(e -> e.getValue() != null && e.getValue().signum() > 0 && fills.containsKey(e.getKey()))
+                        .map(Map.Entry::getKey).sorted().toList();
+                if (!targetFilled.isEmpty()) {
+                    basis.put("targetFilledMenus", targetFilled);
+                }
                 // 목표는 최종 검토 기준(직접 지정이면 그 수량)보다 주문 주기만큼 크게 둔다: 부족인데 필요량 0 · 채운 직후 다시 부족을 막는다
                 BigDecimal finalPoint = item.getReorderMode() == InventoryReorderMode.MANUAL ? item.getManualReorderPoint() : autoReorderPoint;
                 targetQty = InventoryPolicyCalculator.raiseTarget(target.targetQty(), finalPoint,
@@ -362,6 +370,33 @@ public class InventoryPolicyService {
             }
         }
         return fills;
+    }
+
+    /**
+     * 목표 확보 수량용 예측: 채울 값이 있는 메뉴는 오늘부터 days 일 중 쓸 수 있는 예측이 없는 날을
+     * 채울 값 × {@link InventoryReorderPointCalculator#OWNER_SAFETY_FACTOR} (상한 = 같은 값, 여유 재고 몫은 배수에 들어 있다)로 메운다.
+     * 부족 기준({@link #expectedUse})과 같은 하루 몫이다. 있는 예측은 그대로 쓴다
+     */
+    static Map<Long, Map<LocalDate, DailyForecast>> filledForecasts(Map<Long, Map<LocalDate, DailyForecast>> forecastsByMenu,
+                                                                    Map<Long, Fill> fills, LocalDate from, int days) {
+        if (fills.isEmpty()) {
+            return forecastsByMenu;
+        }
+        Map<Long, Map<LocalDate, DailyForecast>> result = new HashMap<>(forecastsByMenu);
+        fills.forEach((menuId, fill) -> {
+            BigDecimal qty = BigDecimal.valueOf(fill.dailyQty()).multiply(InventoryReorderPointCalculator.OWNER_SAFETY_FACTOR);
+            DailyForecast filled = new DailyForecast(qty, qty);
+            Map<LocalDate, DailyForecast> byDay = new HashMap<>(forecastsByMenu.getOrDefault(menuId, Map.of()));
+            for (int i = 0; i < days; i++) {
+                DailyForecast f = byDay.get(from.plusDays(i));
+                if (f == null || f.predictedQty() == null || f.predictedQty().signum() < 0
+                        || f.upperQty() == null || f.upperQty().signum() < 0) {
+                    byDay.put(from.plusDays(i), filled);
+                }
+            }
+            result.put(menuId, byDay);
+        });
+        return result;
     }
 
     /**

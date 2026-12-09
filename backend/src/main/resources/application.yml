@@ -99,7 +99,7 @@ app:
     auto-job-enabled: true
 
   # 🔥 카페 트렌드 키워드 (#441). auto-job-enabled = 매일 05:30 KST, 보관된 결과(Redis 30일)가 없거나 baseDate 가 14일 이상 지났을 때만 Python 을 부른다 (AgentTrendKeywordJob)
-  #    로컬은 끈다: Redis 가 팀원마다 따로라 켜 두면 PC 마다 Claude 를 불러 각자 요금이 나간다. dev 서버(application-dev.yml)만 켠다. 운영은 따로 정한다
+  #    로컬은 끈다: Redis 가 팀원마다 따로라 켜 두면 PC 마다 Claude 를 불러 각자 요금이 나간다. dev 서버(application-dev.yml) · 운영(application-prod.yml)은 켠다
   trend-keyword:
     auto-job-enabled: false
 
