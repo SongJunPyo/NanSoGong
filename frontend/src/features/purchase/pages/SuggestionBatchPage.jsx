@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import { Button, Card, P, Pill } from '@/components/common/ui'
@@ -10,7 +10,7 @@ import { useInventoryItemsById } from '@/features/inventory/queries'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import {
   BATCH_PATH, arrivalText, batchChecked, batchClosedText, batchItemName, batchPlan, batchRow, candidateView, jobFailText, jobView, manualLines, parseBatch,
-  pickedCandidate, readBatchPicks,
+  pickedCandidate, readBatchAltJobs, readBatchPicks,
 } from '@/features/purchase/suggestionModel'
 import {
   useCandidateNames, useCreateCheckout, useDecideSuggestion, useOpenPurchaseSuggestions, useOrderQueues, usePurchaseSuggestionsById, useSuggestionJobs,
@@ -22,8 +22,9 @@ const MALL_SETTINGS = '/settings/integrations/malls'
  * 24-6 한 번에 주문하기 — 재고 관리 [AI 발주 추천]에서 품목 여러 개로 [주문하기]를 누른 뒤의 묶음 검토
  *   ?items=품목:j작업,품목:s제안 (batchPath). 이번에 고른 품목만 보여 준다 (발주 제안 목록의 다른 제안은 섞지 않는다)
  *   품목마다 고른 후보(없으면 추천 = 첫 후보)를 보여 주고 체크한다. 보류한 제안은 처음에 체크하지 않는다 (batchChecked)
- *   [발주 수정] → 발주 수정(24-7): 후보 고르기 · 수량 고치기 · 보류 · 반려만. 승인은 이 화면에서만 한다
- *     고른 후보는 sessionStorage 에 두고(readBatchPicks) 돌아와 이 화면이 새로 그려질 때 읽는다
+ *   [발주 수정] → 발주 수정(24-7): 후보 고르기 · 수량 고치기 · 대안 추천 받기 · 보류 · 반려. 승인은 이 화면에서만 한다
+ *     고른 후보 · 대안 탐색 작업은 sessionStorage 에 두고(readBatchPicks · readBatchAltJobs) 돌아와 이 화면이 새로 그려질 때 읽는다
+ *     대안을 찾는 동안 그 품목은 찾는 중(주문 막음), 못 찾으면 원래 추천 그대로 + 안내, 찾으면 대안이 붙은 새 버전
  *   AI 가 아직 찾는 품목이 있으면 버튼을 막는다 (다 찾은 뒤 한 번에)
  *   [N개 승인하고 주문서 만들기]: 체크한 제안을 차례로 승인 → 쇼핑몰마다 주문서 하나씩 만들기 (서버 API 그대로)
  *     승인하지 못한 품목은 이유와 함께 이 화면에 남기고, 승인한 품목은 그대로 주문서로 보낸다
@@ -51,7 +52,10 @@ export default function SuggestionBatchPage() {
 function Batch({ entries }) {
   const navigate = useNavigate()
   const open = useOpenPurchaseSuggestions()
-  const jobs = useSuggestionJobs(entries.filter((entry) => entry.jobId).map((entry) => entry.jobId))
+  // 발주 수정(24-7)에서 [대안 추천 받기]로 시작한 작업 { 품목 번호: 작업 번호 }. 돌아와 이 화면이 새로 그려질 때 읽는다
+  const [altJobs] = useState(() => readBatchAltJobs(typeof window === 'undefined' ? null : window.sessionStorage))
+  const altJobOf = (entry) => (altJobs[String(entry.itemId)] ? Number(altJobs[String(entry.itemId)]) : null)
+  const jobs = useSuggestionJobs([...entries.map((entry) => entry.jobId), ...entries.map(altJobOf)].filter(Boolean))
   const items = useInventoryItemsById(entries.map((entry) => entry.itemId))
   const names = useCandidateNames()
   const queues = useOrderQueues()
@@ -71,10 +75,17 @@ function Batch({ entries }) {
   const fetched = usePurchaseSuggestionsById(entries.filter((entry) => !listed(entry)).map(madeId).filter(Boolean))
   const rows = entries.map((entry) => {
     const id = madeId(entry)
-    const row = batchRow(entry, { open: openList, job: entry.jobId ? jobs.get(entry.jobId) : null, fetched: id ? fetched.get(id) : null })
+    const alt = altJobOf(entry)
+    const row = batchRow(entry, { open: openList, job: entry.jobId ? jobs.get(entry.jobId) : null, fetched: id ? fetched.get(id) : null, alt: alt ? jobs.get(alt) : null })
     const name = row.suggestion ? batchItemName(row.suggestion) : items[entry.itemId]?.data?.name ?? `품목 ${entry.itemId}`
     return { ...row, entry, name }
   })
+  // 대안을 다 찾으면 새 버전(대안이 붙은 제안)이 생긴다: 결정 전 목록을 다시 읽어 그 버전을 보여 준다
+  const altDone = entries.map(altJobOf).filter((jobId) => jobId && jobView(jobs.get(jobId)?.data).state !== 'running').length
+  const refetchOpen = open.refetch
+  useEffect(() => {
+    if (altDone > 0) refetchOpen()
+  }, [altDone, refetchOpen])
 
   const searching = rows.filter((row) => row.state === 'searching').length
   const chosen = rows.filter((row) => row.state === 'ready' && batchChecked(row, toggled) && row.suggestion.payload?.candidates?.length)
@@ -213,7 +224,8 @@ function Batch({ entries }) {
 /** 품목 한 줄: 준비됨(체크 + 고른 후보 + [발주 수정]) · 찾는 중 · 찾지 못함 · 이미 끝남 */
 function BatchRow({ row, names, picks, checked, error, disabled, onToggle }) {
   if (row.state !== 'ready') {
-    const text = row.state === 'searching' ? '살 곳을 찾고 있어요' : row.state === 'failed' ? jobFailText(row.errorCode).title : batchClosedText(row.status)
+    const searchingText = row.alternatives ? '대신 살 다른 상품을 찾고 있어요' : '살 곳을 찾고 있어요'
+    const text = row.state === 'searching' ? searchingText : row.state === 'failed' ? jobFailText(row.errorCode).title : batchClosedText(row.status)
     return (
       <section aria-label={row.name} className="flex items-center gap-3 rounded-input bg-surface-muted p-4">
         {row.state === 'searching' && <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-woori-tint border-t-woori-deep" aria-hidden="true" />}
@@ -257,6 +269,7 @@ function BatchRow({ row, names, picks, checked, error, disabled, onToggle }) {
       ) : (
         <p className="text-caption text-ink-sub">후보가 없어요. [발주 수정]에서 반려해 주세요.</p>
       )}
+      {row.altFailed !== undefined && <p className="text-caption text-ink-sub">{jobFailText(row.altFailed, { alternatives: true }).title}. 주 거래처 추천으로 주문할 수 있어요.</p>}
       {error && <p role="alert" className="text-caption text-danger">{error}</p>}
     </section>
   )

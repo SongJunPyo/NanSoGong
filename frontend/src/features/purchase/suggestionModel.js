@@ -280,9 +280,22 @@ export function parseBatch(items) {
  *   searching: AI 가 찾는 중이거나, 만든 제안을 아직 읽는 중
  *   failed: AI 가 찾지 못했거나 작업을 읽지 못했다 (errorCode)
  *   closed: 그 제안이 이미 끝났다 (status = 승인 · 반려 · 만료 등. 상세에서 따로 승인한 경우)
- * @param open 결정 전 발주 제안 목록 · job { data, isError } · fetched 만든 제안을 번호로 읽은 것 { data, isError }
+ *   대안 탐색(발주 수정의 [대안 추천 받기], alt = 그 작업 { data, isError }):
+ *     찾는 중이면 searching(alternatives) — 대안이 오기 전의 옛 제안으로 승인되지 않게 주문을 막는다
+ *     못 찾았으면 원래 제안이 그대로라 ready 에 altFailed(errorCode) 를 붙인다. 찾았으면 새 버전(같은 품목)이 ready 다
+ * @param open 결정 전 발주 제안 목록 · job { data, isError } · fetched 만든 제안을 번호로 읽은 것 { data, isError } · alt 대안 탐색 작업
  */
-export function batchRow(entry, { open = [], job = null, fetched = null } = {}) {
+export function batchRow(entry, { open = [], job = null, fetched = null, alt = null } = {}) {
+  if (alt) {
+    const view = alt.isError ? { state: 'failed', errorCode: null } : jobView(alt.data)
+    if (view.state === 'running') return { state: 'searching', alternatives: true }
+    const row = baseBatchRow(entry, { open, job, fetched })
+    return view.state === 'failed' && row.state === 'ready' ? { ...row, altFailed: view.errorCode ?? null } : row
+  }
+  return baseBatchRow(entry, { open, job, fetched })
+}
+
+function baseBatchRow(entry, { open, job, fetched }) {
   const live = open.find((suggestion) => Number(suggestion?.payload?.itemId) === entry.itemId)
   if (live) return { state: 'ready', suggestion: live }
   let suggestionId = entry.suggestionId
@@ -308,29 +321,40 @@ export function batchClosedText(status) {
   return '이미 끝난 제안이에요'
 }
 
-// 발주 수정(24-7)에서 고른 후보: 서버에 저장하는 결정이 아니라 브라우저 탭(sessionStorage)에 제안 번호별로 둔다
+// 발주 수정(24-7)에서 정한 것은 서버에 저장하는 결정이 아니라 브라우저 탭(sessionStorage)에 둔다
+//   고른 후보: { 제안 번호: 후보 번호 } · 대안 탐색 작업: { 품목 번호: 작업 번호 } (돌아온 한 번에 주문하기가 읽는다)
 export const BATCH_PICKS_KEY = 'nansogong:purchase-batch-picks'
+export const BATCH_ALT_JOBS_KEY = 'nansogong:purchase-batch-alt-jobs'
 
-/** 고른 후보 표 { 제안 번호: 후보 번호 }. 없거나 깨졌으면 빈 표 */
-export function readBatchPicks(storage) {
+/** 탭 저장소의 표 하나. 없거나 깨졌으면 빈 표 */
+function readSessionMap(storage, key) {
   try {
-    const picks = JSON.parse(storage?.getItem(BATCH_PICKS_KEY) ?? '{}')
-    return picks && typeof picks === 'object' && !Array.isArray(picks) ? picks : {}
+    const map = JSON.parse(storage?.getItem(key) ?? '{}')
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : {}
   } catch {
     return {}
   }
 }
 
-/** 고른 후보를 남긴다. 저장소를 못 쓰면(개인 정보 보호 모드 등) 추천 후보로 승인된다 */
-export function saveBatchPick(storage, suggestionId, candidateId) {
-  const picks = { ...readBatchPicks(storage), [String(suggestionId)]: candidateId }
+/** 표에 한 칸을 남긴다. 저장소를 못 쓰면(개인 정보 보호 모드 등) 남기지 못해도 화면은 그대로 쓴다 */
+function saveSessionMap(storage, key, id, value) {
+  const map = { ...readSessionMap(storage, key), [String(id)]: value }
   try {
-    storage?.setItem(BATCH_PICKS_KEY, JSON.stringify(picks))
+    storage?.setItem(key, JSON.stringify(map))
   } catch {
-    // 남기지 못해도 화면은 그대로 쓴다
+    // 남기지 못하면 고른 후보는 추천 후보로, 대안 탐색은 끝난 뒤 새 버전으로 보인다
   }
-  return picks
+  return map
 }
+
+/** 고른 후보 표 { 제안 번호: 후보 번호 } */
+export const readBatchPicks = (storage) => readSessionMap(storage, BATCH_PICKS_KEY)
+/** 고른 후보를 남긴다. 남기지 못하면 추천 후보로 승인된다 */
+export const saveBatchPick = (storage, suggestionId, candidateId) => saveSessionMap(storage, BATCH_PICKS_KEY, suggestionId, candidateId)
+/** 대안 탐색 작업 표 { 품목 번호: 작업 번호 } */
+export const readBatchAltJobs = (storage) => readSessionMap(storage, BATCH_ALT_JOBS_KEY)
+/** 대안 탐색을 시작한 품목의 작업 번호를 남긴다 (한 번에 주문하기가 그 품목을 찾는 중으로 보고 주문을 막는다) */
+export const saveBatchAltJob = (storage, itemId, jobId) => saveSessionMap(storage, BATCH_ALT_JOBS_KEY, itemId, jobId)
 
 /** 묶음에서 승인할 후보: 고른 후보가 그 제안에 있으면 그것, 아니면 추천(첫) 후보. 수량을 고쳐 새 버전이 되면 번호가 바뀔 수 있다 */
 export function pickedCandidate(suggestion, picks = {}) {

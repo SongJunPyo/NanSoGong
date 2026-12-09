@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALT_REASON_TEXT, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, queuedCompanions, canReceive, batchPath, parseBatch, batchRow, batchPlan, batchItemName, batchClosedText, readBatchPicks, saveBatchPick, pickedCandidate, batchChecked, BATCH_PICKS_KEY, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
+  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, queuedCompanions, canReceive, batchPath, parseBatch, batchRow, batchPlan, batchItemName, batchClosedText, readBatchPicks, saveBatchPick, pickedCandidate, batchChecked, BATCH_PICKS_KEY, readBatchAltJobs, saveBatchAltJob, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -409,4 +409,30 @@ test('묶음 미리보기는 고른 후보로 쇼핑몰 · 금액을 정한다',
   const picked = batchPlan([suggestion], names, [], { 9: 'C2' })
   assert.deepEqual(picked.groups.map((g) => g.place), ['새벽곳간'])
   assert.equal(picked.total, 247500)
+})
+
+test('묶음 품목의 대안 탐색: 찾는 중이면 주문을 막고, 못 찾으면 원래 추천 그대로 + 안내', () => {
+  const live = { suggestionId: 12, status: 'PENDING', payload: { itemId: 86 } }
+  const entry = { itemId: 86, jobId: null, suggestionId: 12 }
+  // 대안을 찾는 동안은 옛 제안이 목록에 있어도 찾는 중
+  assert.deepEqual(batchRow(entry, { open: [live], alt: { data: { status: 'RUNNING' } } }), { state: 'searching', alternatives: true })
+  assert.deepEqual(batchRow(entry, { open: [live], alt: { data: undefined } }), { state: 'searching', alternatives: true })
+  // 못 찾음 · 작업을 못 읽음: 원래 제안 그대로, 안내만 붙인다
+  assert.deepEqual(batchRow(entry, { open: [live], alt: { data: { status: 'FAILED', errorCode: 'GENERATION_FAILED' } } }), { state: 'ready', suggestion: live, altFailed: 'GENERATION_FAILED' })
+  assert.deepEqual(batchRow(entry, { open: [live], alt: { isError: true } }), { state: 'ready', suggestion: live, altFailed: null })
+  // 찾음: 새 버전(같은 품목)이 목록에 있으면 그것
+  const next = { suggestionId: 13, status: 'PENDING', payload: { itemId: 86 } }
+  assert.deepEqual(batchRow(entry, { open: [next], alt: { data: { status: 'SUCCEEDED', suggestionId: 13 } } }), { state: 'ready', suggestion: next })
+  // 대안 탐색이 없으면 지금과 같다
+  assert.deepEqual(batchRow(entry, { open: [live] }), { state: 'ready', suggestion: live })
+})
+
+test('대안 탐색 작업은 품목 번호별로 탭 저장소에 남는다', () => {
+  const store = new Map()
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
+  saveBatchAltJob(storage, 86, 61)
+  saveBatchAltJob(storage, 86, 62) // 다시 찾으면 마지막 작업
+  saveBatchPick(storage, 9, 'C2')   // 고른 후보와 따로 둔다
+  assert.deepEqual(readBatchAltJobs(storage), { 86: 62 })
+  assert.deepEqual(readBatchPicks(storage), { 9: 'C2' })
 })
