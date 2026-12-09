@@ -46,6 +46,7 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 
 - 루트 실행 ID 를 Spring 보고 · 제안의 `langsmithTraceId` 로 보낸다 → Spring `ai_job` · `suggestion` 에서 추적으로 찾아갈 수 있다. 재시도하면 새 실행 ID 가 생기고 `ai_job` 에는 마지막 것이 남는다
 - 태그: 업무 이름 (`recipe`). 메타데이터: `jobId` · `jobType` · `workflowKey` · `graphVersion` · `attempt`. `storeId` 는 Python 이 받지 않으므로 넣지 않는다 (`jobId` 로 Spring `ai_job` 에서 찾는다)
+- 주문서 만들기(`purchase-execute`)는 `browse` 단계 출력의 `actions` 에 AI 가 한 행동이 순서대로 남는다 (가린 값만. 예: `3. click c7 (button "장바구니 담기") → OK`). 발주에서 찾아갈 때는 `execution.runtime_context` 의 명령 기록에 있는 `jobId` 로 LangSmith 메타데이터를 찾는다. 조작 중 오류로 끝나면 목록이 없다: 연결 · 모델 오류(`BROWSER_ERROR`), 토큰 거절 · 계약 위반(`COMMAND_ENDED` 중 일부), 실행기 주소 없음(`EXECUTOR_NOT_CONFIGURED`). 이때는 워커 로그를 본다
 - 보내기 전에 `mask()` 가 입력 · 출력 · 메타데이터 · 오류 메시지의 민감정보를 지운다: 비밀번호 · 토큰 · 쿠키 · 키 · 전화번호 · 사업자번호 · 주소 · 이메일 같은 키의 값, 글 속의 전화번호 · 사업자번호 · 이메일 · API 키 모양. 실행 환경 정보 중 환경변수 · 호스트 · 도커 · git 정보도 보내지 않는다. 라이브러리 이름 · 버전, OS 종류 · 커널 버전, Python 버전은 LangChain 추적기가 붙여서 올라간다 (`extra.runtime`)
 - 마스킹되지 않는 칸: 실행 이름(`name`) · 태그(`tags`) · 이벤트(`events`) · `extra` 중 `metadata` 밖의 칸. 모델 글이 흘러가는 `new_token` 이벤트는 SDK 가 내용을 빼고 보낸다
 - 인증 · 결제 단계(#40)의 값은 `auth` 키(또는 `secret_` 로 시작하는 키) 아래에 둔다 → 통째로 빠진다

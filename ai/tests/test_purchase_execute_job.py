@@ -138,6 +138,7 @@ def test_nothing_secret_reaches_langsmith(registry, checkpointer, recording):  #
 
     sent = json.dumps(client.sent, ensure_ascii=False)
     assert "CHECKOUT_REACHED" in sent                               # 노드 입출력이 실제로 추적됐다
+    assert "1. open /goods/5100201 → OK" in sent                    # AI 가 한 행동이 순서대로 보인다
     assert TOKEN not in sent
 
 
