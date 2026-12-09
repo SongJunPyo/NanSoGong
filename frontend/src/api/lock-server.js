@@ -1,5 +1,5 @@
 // 민감 정보 잠금 (#526). HTTP 경계를 주입해 실제 API 계약을 테스트한다.
-export const LOCK_SCREENS = ['SALES', 'SALES_ANALYSIS', 'COUPON']
+export const LOCK_SCREENS = ['INVENTORY', 'MENU', 'FINANCE', 'COUPON']
 
 export function createLockApi(request) {
   const send = (path, method, input) => request(path, { method, ...(input ? { body: JSON.stringify(input) } : {}) })

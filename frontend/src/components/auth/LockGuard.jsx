@@ -5,9 +5,9 @@ import { useLockSettings } from '@/hooks/useLockSettings'
 import { lockedScreen } from '@/utils/lock'
 import SessionLoading from './SessionLoading'
 
-/** 잠근 화면(매출 · 매출 분석 · 쿠폰 관리)에 들어가면 잠금 화면으로 보낸다. 한 번 풀면 이번 로그인 동안 열린다 (#526) */
+/** 잠근 탭(재고 · 메뉴 · 금융 · 쿠폰)에 들어가면 잠금 화면으로 보낸다. 한 번 풀면 이번 로그인 동안 열린다 (#526) */
 export default function LockGuard({ children }) {
-  const { pathname, search } = useLocation()
+  const { pathname, search, hash, state } = useLocation()
   const screen = lockedScreen(pathname)
   const epoch = useAuthStore((state) => state.sessionEpoch)
   const unlocked = useLockStore((state) => state.unlockedEpoch === epoch)
@@ -17,5 +17,5 @@ export default function LockGuard({ children }) {
   // 설정을 못 읽었다고 잠긴 화면을 그냥 열지 않는다
   if (settings.error) return <main className="p-6"><p role="alert" className="text-label text-danger">{settings.error.message}</p><button type="button" onClick={() => settings.refetch()} className="min-h-11 text-label font-bold text-woori-deep">다시 확인하기</button></main>
   if (!settings.data.enabled || !settings.data.screens.includes(screen)) return children
-  return <Navigate to={`/lock?to=${encodeURIComponent(pathname + search)}`} replace />
+  return <Navigate to={`/lock?to=${encodeURIComponent(pathname + search + hash)}`} state={state} replace />
 }
