@@ -122,6 +122,20 @@ class PurchaseSuggestContractTest {
     }
 
     @Test
+    void 쇼핑몰_주_거래처_대안_추천_계획도_계획_모양으로_읽힌다() throws Exception {
+        PurchasePlanRequest plan = objectMapper.readValue(Files.readString(DIR.resolve("validate.alternatives.request.json")), PurchasePlanRequest.class);
+
+        assertThat(plan.designated().outcome()).isEqualTo(PurchaseDesignatedOutcome.OK);
+        assertThat(plan.designated().productRef()).isEqualTo("P-1001");
+        assertThat(plan.candidates()).allSatisfy(c -> {
+            assertThat(c.alternative().reason()).isEqualTo(PurchaseAlternativeReason.OWNER_REQUESTED);
+            assertThat(c.alternative().designatedProductRef()).isEqualTo("P-1001");
+            assertThat(c.hasOneShop()).isTrue();
+        });
+        assertThat(validator.validate(plan)).isEmpty();
+    }
+
+    @Test
     void 검증_응답_예시를_Java로_읽고_다시_내보내도_같은_모양이다() throws Exception {
         for (String name : List.of("validate.valid.response.json", "validate.partial.response.json")) {
             String json = Files.readString(DIR.resolve(name));

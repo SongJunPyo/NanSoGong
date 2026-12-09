@@ -142,25 +142,29 @@ class InventoryPurchaseSettingFlowTest {
     }
 
     @Test
-    void 비워서_보내면_주_거래처와_설정을_지운다() throws Exception {
+    void 주_거래처를_비우면_400이고_그대로_둔다() throws Exception {
         putSetting(MILK_SETTING.formatted(supplierId)).andExpect(status().isOk());
 
-        // 모든 칸이 빈 설정도 지운 것으로 본다
-        putSetting("""
-                {"purchaseConfig": {"productRef": "  ", "searchKeyword": " ", "substitutes": {"brands": []}}}""")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.defaultSupplierId").doesNotExist())
-                .andExpect(jsonPath("$.supplierName").doesNotExist())
-                .andExpect(jsonPath("$.purchaseConfig").doesNotExist());
-        Map<String, Object> cleared = row();
-        assertThat(cleared.get("default_supplier_id")).isNull();
-        assertThat(cleared.get("config")).isNull();
-
-        // 가격 기준만 두고 지정 상품 없이 쓰는 것은 된다 (주 거래처 없어도)
+        // 주요 거래처는 필수다 (#615): 비운 요청은 설정까지 저장하지 않는다
         putSetting("""
                 {"purchaseConfig": {"maxUnitPrice": 2.5}}""")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("주요 거래처를 하나 골라 주세요"));
+        assertThat(((Number) row().get("default_supplier_id")).longValue()).isEqualTo(supplierId);
+        assertThat((String) row().get("config")).contains("P-1001");
+    }
+
+    @Test
+    void 모든_칸이_빈_설정은_지우고_주_거래처는_둔다() throws Exception {
+        putSetting(MILK_SETTING.formatted(supplierId)).andExpect(status().isOk());
+
+        putSetting("""
+                {"defaultSupplierId": %d, "purchaseConfig": {"productRef": "  ", "searchKeyword": " ", "substitutes": {"brands": []}}}"""
+                .formatted(supplierId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.purchaseConfig.maxUnitPrice").value(2.5));
+                .andExpect(jsonPath("$.defaultSupplierId").value(supplierId))
+                .andExpect(jsonPath("$.purchaseConfig").doesNotExist());
+        assertThat(row().get("config")).isNull();
     }
 
     @Test
@@ -184,13 +188,6 @@ class InventoryPurchaseSettingFlowTest {
                 .andExpect(jsonPath("$.purchaseConfig.searchKeyword").value("서울우유 1L"))
                 .andExpect(jsonPath("$.purchaseConfig.productUrl").doesNotExist());
         assertThat((String) row().get("config")).contains("\"searchKeyword\": \"서울우유 1L\"");
-
-        // 검색어는 지정 상품이 아니라 주 거래처 없이도 저장된다 (대안을 찾을 때도 쓴다)
-        putSetting("""
-                {"purchaseConfig": {"searchKeyword": "서울우유 1L"}}""")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.defaultSupplierId").doesNotExist())
-                .andExpect(jsonPath("$.purchaseConfig.searchKeyword").value("서울우유 1L"));
     }
 
     @Test
@@ -216,7 +213,7 @@ class InventoryPurchaseSettingFlowTest {
                 "{\"optionId\": \"1L\"}")) {
             putSetting("{\"purchaseConfig\": " + config + "}")
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message").value("지정 상품을 넣으려면 주 거래처를 먼저 정해 주세요"));
+                    .andExpect(jsonPath("$.message").value("주요 거래처를 하나 골라 주세요"));
         }
         assertThat(row().get("config")).isNull();
     }

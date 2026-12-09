@@ -21,9 +21,12 @@
 - 검증에서 떨어진 뒤 (계약 README): 지정 상품이 가격 기준 초과 · 도착 늦음이면 그것이 확인된 사유가 되어 대안을 찾는다.
   대안이 가격 · 도착 · 대체 조건으로 떨어지면 그 후보만 빼고(evidence.dropped) 예비로 채워 다시 검증한다. 채울 예비가 없으면
   통과한 후보만 저장한다. 그 밖의 코드 · 계획 전체의 문제는 고치지 않고 실패로 끝낸다. 검증은 MAX_VALIDATIONS 번까지만 부른다
-- 단골 가게 "대안 탐색" (작업 입력 { suggestionId, baseVersion } → state.alternatives_for): 지정 상품 조회 없이 제휴몰에서만
-  찾는다. designated = MANUAL_SUPPLIER, 대안 사유 = OWNER_REQUESTED. 제휴몰 후보만 저장 요청에 담고, Spring 이 기존 버전의
-  단골 가게 줄과 합쳐 새 버전을 만든다. 쓸 수 있는 후보가 없으면 NO_PLAN
+- "대안 추천 받기" (작업 입력 { suggestionId, baseVersion } → state.alternatives_for): 지정 상품을 다시 조회하지 않는다.
+  대안 사유 = OWNER_REQUESTED. 찾은 대안만 저장 요청에 담고, Spring 이 기준 버전의 주 거래처 줄과 합쳐 새 버전을 만든다.
+  쓸 수 있는 후보가 없으면 NO_PLAN. 대안이 검증에서 떨어지면 다시 찾지 않고 예비로 채우거나 통과분만 저장한다
+  · 단골 가게: 제휴몰에서만 찾는다. designated = MANUAL_SUPPLIER, designatedProductRef = None
+  · 쇼핑몰 주 거래처(지정 상품 OK 추천): 주 거래처(지정 상품 제외) · 제휴몰에서 찾는다. designated = { 지정 상품, OK },
+    designatedProductRef = 그 지정 상품. 지정 상품이 없는 품목이면 NO_PLAN
 - 발주 제안 작업(PURCHASE_SUGGEST)은 이 그래프로 돈다 (app/jobs/handlers.py). Spring 이 품목 단위(#463)로 보내야 맞는다
 """
 
@@ -95,7 +98,7 @@ class ItemPurchaseState(TypedDict, total=False):
 
     job_id: int
     workflow_key: str
-    alternatives_for: dict[str, Any] | None     # 단골 가게 "대안 탐색"이면 작업 입력 { suggestionId, baseVersion }, 아니면 None
+    alternatives_for: dict[str, Any] | None     # "대안 추천 받기"면 작업 입력 { suggestionId, baseVersion }, 아니면 None
     context: dict[str, Any]
     designated: dict[str, Any]                  # { supplierId, productRef, outcome }
     # 대안을 찾는 중이면: { stage: SEARCH · PICK · LOOKUP, target: 지금 쇼핑몰, malls: 아직 안 찾은 쇼핑몰,
@@ -188,17 +191,21 @@ def build_title(context: ItemPurchaseContext) -> str:
     return shorten(f"{shorten(context.item.name, TITLE_NAME_MAX)} 발주", TITLE_MAX)
 
 
-def build_summary(context: ItemPurchaseContext, designated: dict[str, Any], payload: ItemPurchasePayload) -> str | None:
+def build_summary(context: ItemPurchaseContext, designated: dict[str, Any], payload: ItemPurchasePayload,
+                  alternatives: bool = False) -> str | None:
     """대안이면: 왜 대안을 찾았는지 · 후보 수 · 추천 쇼핑몰. 지정 상품이면 None.
 
     예) 지정 상품이 품절이라 대안 2개를 찾았어요. 추천: ○○컬리 (배송비 포함 가장 쌈)
+    "대안 추천 받기"(alternatives)면: 요청하신 대로 다른 쇼핑몰에서 대안 2개를 찾았어요. 추천: ○○컬리 (…)
     쇼핑몰 상품명 · 판매자는 넣지 않는다 (판매자는 개인 실명일 수 있다).
     """
-    if designated["outcome"] == "OK":
-        return None
     count = len(payload.candidates)
     if designated["outcome"] == "MANUAL_SUPPLIER":
         reason_part = f"요청하신 대로 제휴몰에서 대안 {count}개를 찾았어요"
+    elif alternatives:
+        reason_part = f"요청하신 대로 다른 쇼핑몰에서 대안 {count}개를 찾았어요"
+    elif designated["outcome"] == "OK":
+        return None
     else:
         reason_part = f"{REASON_TEXT.get(designated['outcome'], '지정 상품을 쓸 수 없음')}이라 대안 {count}개를 찾았어요"
     names = {("supplier", context.supplier.supplier_id): context.supplier.name}
@@ -283,14 +290,22 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
         if item.need_qty is None or item.need_qty <= 0:        # Spring 이 이런 품목으로 작업을 만들지 않는다 (지키기만)
             return no_plan(state, {"supplierId": supplier_id, "productRef": None, "outcome": "NO_DESIGNATED_PRODUCT"})
         is_manual = context.supplier.order_channel == "MANUAL"
-        if is_manual != bool(state.get("alternatives_for")):
-            # 단골 가게 품목은 "대안 탐색" 작업으로만, "대안 탐색"은 단골 가게 품목에만 온다 (Spring 이 지킨다. 어긋나면 만들지 않는다)
-            logger.warning("발주 제안 작업 %s: 단골 가게 여부와 대안 탐색 입력이 맞지 않음", state["job_id"])
+        alternatives = bool(state.get("alternatives_for"))
+        if is_manual and not alternatives:
+            # 단골 가게 품목은 "대안 추천 받기" 작업으로만 온다 (Spring 이 지킨다. 어긋나면 만들지 않는다)
+            logger.warning("발주 제안 작업 %s: 단골 가게 품목인데 대안 탐색 입력이 없음", state["job_id"])
             return no_plan(state, {"supplierId": supplier_id, "productRef": None, "outcome": "NO_DESIGNATED_PRODUCT"})
         if is_manual:                           # 지정 상품 조회 없이 제휴몰에서만 찾는다 (단골 가게 줄은 Spring 이 붙인다)
             return start_search(state, {"supplierId": supplier_id, "productRef": None, "outcome": "MANUAL_SUPPLIER"})
         config = item.purchase_config
         ref = config.product_ref if config else None
+        if alternatives:
+            # 쇼핑몰 주 거래처 "대안 추천 받기": 기준 추천의 지정 상품은 다시 조회하지 않는다 (Spring 이 기준 줄을 붙인다).
+            # 주 거래처(지정 상품 제외) · 제휴몰에서 찾는다
+            if ref is None:                     # Spring 은 지정 상품 OK 추천에서만 이 작업을 만든다 (어긋나면 만들지 않는다)
+                logger.warning("발주 제안 작업 %s: 대안 탐색인데 지정 상품이 없음", state["job_id"])
+                return no_plan(state, {"supplierId": supplier_id, "productRef": None, "outcome": "NO_DESIGNATED_PRODUCT"})
+            return start_search(state, {"supplierId": supplier_id, "productRef": ref, "outcome": "OK"})
         if ref is None:
             if config and config.product_url:   # 주소로 조회할 방법이 정해지기 전까지 검색으로 바꿔 사지 않는다
                 return no_plan(state, {"supplierId": supplier_id, "productRef": None, "outcome": "DESIGNATED_URL_ONLY"})
@@ -360,7 +375,7 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
                               payload=LookupProductPayload(product_id=product_id)),
         )
         designated = state["designated"]
-        reason = "OWNER_REQUESTED" if designated["outcome"] == "MANUAL_SUPPLIER" else designated["outcome"]
+        reason = "OWNER_REQUESTED" if state.get("alternatives_for") else designated["outcome"]
         alternative = ItemAlternative(reason=reason, designated_product_ref=designated["productRef"])
         supplier_id, mall_key = line_owner(state, target)
         outcome, line = candidate_from_lookup(item, product_id, result, None, alternative, supplier_id, mall_key)
@@ -389,11 +404,13 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
             code in (REVISABLE_ALTERNATIVE if line["alternative"] else REVISABLE_DESIGNATED) for line, code in failed
         )
         designated = state["designated"]
-        if fixable and designated["outcome"] == "OK" and state["validations"] < MAX_VALIDATIONS:
+        # 지정 상품 하나만 검증했다 (대안 탐색은 designated OK 여도 후보가 모두 대안이다)
+        designated_only = designated["outcome"] == "OK" and not state.get("alternatives_for")
+        if fixable and designated_only and state["validations"] < MAX_VALIDATIONS:
             # 지정 상품이 가격 기준 초과 · 도착 늦음: 확인된 사유다. 그 상품을 빼고 대안을 찾는다
             [(_, code)] = failed
             return start_search(state, designated | {"outcome": code}) | {"candidates": []}
-        if not fixable or designated["outcome"] == "OK":
+        if not fixable or designated_only:
             logger.warning("발주 제안 작업 %s: 검증 %s번째 실패로 끝냄 (%s)", state["job_id"], state["validations"], codes)
             return {"outcome": PurchaseOutcome.VALIDATION_FAILED.value}
 
@@ -428,7 +445,7 @@ def build_item_purchase_graph(spring: SpringClient, picker: CandidatePicker, che
                 workflow_key=state["workflow_key"],
                 suggestion_type="PURCHASE",
                 title=build_title(context),
-                summary=build_summary(context, state["designated"], payload),
+                summary=build_summary(context, state["designated"], payload, bool(state.get("alternatives_for"))),
                 payload=payload.model_dump(mode="json"),
                 evidence={"need": need, "dropped": state["dropped"], "validation": state["validation"]},
                 generation_context={
