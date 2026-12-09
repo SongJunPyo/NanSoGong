@@ -269,7 +269,7 @@ function ItemForm({ title, item, setting }) {
 
   const saveItem = () => {
     setTriedSave(true)
-    if (!itemName.trim() || (showPack && (packSizeError || packPriceError)) || supplier.productUrlError || supplier.leadTimeError) return
+    if (!itemName.trim() || supplier.missing || (showPack && (packSizeError || packPriceError)) || supplier.productUrlError || supplier.leadTimeError) return
     const itemBody = {
       name: itemName.trim(),
       itemType,
@@ -426,7 +426,7 @@ function ItemForm({ title, item, setting }) {
  *   오프라인 거래처: 이 매장 거래처(직접 주문 · 연동) 중 하나 / 온라인: 특정 상품 페이지 주소
  *   온라인 상품 주소의 거래처는 주소로 정한다 (쿠팡 · 네이버 쇼핑, 그 밖은 사이트 주소). 상품 주소는 주 거래처가 있어야 저장된다
  *   지금 온라인 거래처와 같은 사이트의 주소면(주소를 안 고쳤을 때 포함) 그 거래처를 그대로 둔다 — 이름 · 배송 기간이 바뀌지 않게
- *   저장하면 주 거래처가 풀리는 상태(온라인 주소를 지움 · 오프라인에서 아무것도 안 고름)는 카드에 미리 알린다
+ *   주요 거래처는 필수다 (#615): 아무것도 고르지 않았으면(온라인 주소를 지움 · 오프라인에서 아무것도 안 고름) 저장을 막고 카드에 알린다
  *   모바일 화면은 주소 대신 "쇼핑몰에서 찾아보기": 제휴 쇼핑몰에서 고른 상품(picked)이 있으면 그 쇼핑몰 거래처(mallKey)를 주 거래처로,
  *   상품 번호 · 옵션 · 상품 주소를 구매 설정으로 저장한다 (returned = 쇼핑몰에서 돌아온 주소 · 입력하던 값)
  */
@@ -457,7 +457,7 @@ function useSupplierChoice(setting, returned) {
   const keptShop = keepsShop ? current : null
   const shopName = validUrl && !keptShop && !picked ? shopNameFromUrl(url) : null
   const offlineId = online ? null : regularId
-  const clearsSupplier = Boolean(current) && !shopName && !keptShop && !picked && offlineId == null // 저장하면 주 거래처가 풀린다
+  const missing = !shopName && !keptShop && !picked && offlineId == null // 주요 거래처를 고르지 않음 (#615: 필수라 저장을 막는다)
 
   // 배송 기간 (#118 보완): 고른 공급처의 값. 거래처 값이라 그 거래처의 다른 품목에도 적용된다. 공급처를 바꿔도 입력한 값은 거래처별로 기억한다
   const suppliers = useSuppliers()
@@ -514,7 +514,7 @@ function useSupplierChoice(setting, returned) {
     : null
 
   return {
-    tab, setTab, regularId, setRegularId, shopName, keptShop, current, clearsSupplier,
+    tab, setTab, regularId, setRegularId, shopName, keptShop, current, missing,
     hasOnlineProduct: Boolean(picked || keptShop || shopName), // 온라인에서 살 상품(또는 쇼핑몰)이 정해졌는지
     picked, currentPick, setPickEdit, malls, leadTimeEdits,
     shopLabel: shopName ?? (keptShop && validUrl ? keptShop.name : null), // 상품 페이지를 열 쇼핑몰 이름
@@ -605,10 +605,9 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
         </div>
       )}
 
-      {choice.clearsSupplier && (
-        <p role="status" className="rounded-input bg-warning-bg px-3 py-2.5 text-label text-ink">
-          {choice.tab === 'offline' ? '고른 오프라인 거래처가 없어요. ' : desktop ? '상품 주소가 비어 있어요. ' : '고른 상품이 없어요. '}
-          이대로 저장하면 지금 주요 거래처({choice.current.name})가 해제돼요.
+      {showErrors && choice.missing && (
+        <p role="alert" className="rounded-input bg-warning-bg px-3 py-2.5 text-label text-ink">
+          주요 거래처를 하나 골라 주세요. {choice.tab === 'offline' ? '오프라인 거래처를 고르면' : desktop ? '상품 주소를 넣으면' : '쇼핑몰에서 상품을 고르면'} 재고가 부족할 때 그곳 기준으로 발주 추천을 만들어요.
         </p>
       )}
 
