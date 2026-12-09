@@ -44,9 +44,8 @@ ItemAlternativeReason = Literal[
     "PRICE_LIMIT_EXCEEDED",
     "ARRIVAL_TOO_LATE",
     "NO_DESIGNATED_PRODUCT",
-    "OWNER_REQUESTED",          # 사장님이 단골 가게 제안에서 "대안 탐색"을 누름
+    "OWNER_REQUESTED",          # 사장님이 "대안 추천 받기"를 누름 (단골 가게 · 쇼핑몰 주 거래처 추천)
 ]
-NO_REF_REASONS = {"NO_DESIGNATED_PRODUCT", "OWNER_REQUESTED"}
 
 
 def _one_mall(supplier_id: int | None, mall_key: str | None) -> bool:
@@ -152,15 +151,21 @@ class Designated(CamelModel):
 
 
 class ItemAlternative(CamelModel):
-    """대안 후보의 사유. 지정 상품이 없었거나(NO_DESIGNATED_PRODUCT) 사장님 요청(OWNER_REQUESTED)이면 지정 상품 코드가 None."""
+    """대안 후보의 사유와 그 대안이 대신하는 지정 상품 코드.
+
+    지정 상품이 없었으면(NO_DESIGNATED_PRODUCT) 코드가 None. 사장님 요청(OWNER_REQUESTED)은 단골 가게 대안 탐색이면 None,
+    쇼핑몰 주 거래처 대안 탐색이면 그 지정 상품 코드다. 그 밖의 사유는 지정 상품을 쓰지 못한 것이라 코드가 있다.
+    """
 
     reason: ItemAlternativeReason
     designated_product_ref: str | None
 
     @model_validator(mode="after")
     def _ref_matches_reason(self):
-        if (self.reason in NO_REF_REASONS) != (self.designated_product_ref is None):
-            raise ValueError("designatedProductRef 는 NO_DESIGNATED_PRODUCT · OWNER_REQUESTED 일 때만 비어 있어야 합니다")
+        if self.reason == "OWNER_REQUESTED":
+            return self
+        if (self.reason == "NO_DESIGNATED_PRODUCT") != (self.designated_product_ref is None):
+            raise ValueError("designatedProductRef 는 NO_DESIGNATED_PRODUCT · OWNER_REQUESTED 일 때만 비어 있을 수 있습니다")
         return self
 
 
@@ -205,7 +210,16 @@ class ItemPlan(CamelModel):
         outcome = self.designated.outcome
         if outcome not in PLANNABLE_OUTCOMES:
             raise ValueError(f"{outcome} 이면 후보를 만들지 않습니다")
-        if outcome == "OK":
+        if outcome == "OK" and all(line.alternative is not None for line in self.candidates):
+            # 쇼핑몰 주 거래처 "대안 추천 받기": 지정 상품은 쓸 수 있지만 사장님이 대안을 요청했다.
+            # 지정 상품 줄은 보내지 않는다 (Spring 이 기준 버전에서 붙인다). 주 거래처의 다른 상품은 대안이 될 수 있다
+            for line in self.candidates:
+                alt = line.alternative
+                if alt.reason != "OWNER_REQUESTED" or alt.designated_product_ref != self.designated.product_ref:
+                    raise ValueError("대안 추천 받기의 후보는 사장님 요청 사유 · 기준 지정 상품을 가리킵니다")
+                if line.supplier_id == self.designated.supplier_id and line.product_ref == self.designated.product_ref:
+                    raise ValueError("지정 상품 자신은 대안이 아닙니다")
+        elif outcome == "OK":
             # 지정 상품을 쓸 수 있으면 대안을 찾지 않는다: 후보는 지정 상품 하나
             first = self.candidates[0]
             is_designated = (first.alternative is None and first.product_ref == self.designated.product_ref
