@@ -1,25 +1,16 @@
 import { Screen } from '@/components/common/layout'
-import { Button, Card, HeadRow, KV, P, Pill } from '@/components/common/ui'
 import { useStoreScope } from '@/hooks/useStoreScope'
+import FinanceIntegrationCard from '@/features/integration/components/FinanceIntegrationCard'
 import TossPosCard from '@/features/integration/components/TossPosCard'
 
-/** 53 POS 서비스 연동 (UF-03 6~8). 토스 POS 카드는 API 연결(#351), 금융 카드는 아직 목업. 쇼핑몰은 외부 쇼핑몰 연동(#465)에서 */
+/** 53 POS 서비스 연동 (UF-03 6~8). 토스 POS 카드는 API 연결(#351), 금융 카드는 서버 연동 상태 표시만. 쇼핑몰은 외부 쇼핑몰 연동(#465)에서 */
 export default function IntegrationsPage() {
   const { memberId, epoch, storeId } = useStoreScope()
   return (
     <Screen title="POS 서비스 연동">
       {/* 회원 · 세션 · 매장이 바뀌면 입력 · 오류를 처음부터 */}
       <TossPosCard key={`${memberId}:${epoch}:${storeId}`} />
-      <Card tone="warn">
-        <HeadRow title="금융 연동 (마이데이터)" size="text-base">
-          <Pill tone="warnWhite">실패</Pill>
-        </HeadRow>
-        <KV label="마지막 성공" value="11.17 23:00" />
-        <P>
-          그 뒤 입출금은 ‘없음’이 아니라 ‘확인 불가’로 표시돼요. 매출 조회와 직접 입력한 비용 분석은 계속 쓸 수 있어요.
-        </P>
-        <Button to="/onboarding/connect/auth">정보 보완 후 다시 연결</Button>
-      </Card>
+      <FinanceIntegrationCard />
     </Screen>
   )
 }
