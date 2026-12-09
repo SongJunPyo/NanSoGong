@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALT_REASON_TEXT, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, queuedCompanions, canReceive, batchPath, parseBatch, batchRow, batchPlan, batchItemName, batchClosedText, readBatchPicks, saveBatchPick, pickedCandidate, batchChecked, BATCH_PICKS_KEY, readBatchAltJobs, saveBatchAltJob, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
+  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, queuedCompanions, canReceive, batchPath, parseBatch, batchRow, batchPlan, batchItemName, batchClosedText, readBatchPicks, saveBatchPick, pickedCandidate, batchChecked, BATCH_PICKS_KEY, readBatchAltJobs, saveBatchAltJob, forgetBatchItems, batchResultNotice, firstOrderTab, BATCH_ALT_JOBS_KEY, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -414,25 +414,62 @@ test('묶음 미리보기는 고른 후보로 쇼핑몰 · 금액을 정한다',
 test('묶음 품목의 대안 탐색: 찾는 중이면 주문을 막고, 못 찾으면 원래 추천 그대로 + 안내', () => {
   const live = { suggestionId: 12, status: 'PENDING', payload: { itemId: 86 } }
   const entry = { itemId: 86, jobId: null, suggestionId: 12 }
+  const alt = (job) => ({ job, suggestionId: 12 })
   // 대안을 찾는 동안은 옛 제안이 목록에 있어도 찾는 중
-  assert.deepEqual(batchRow(entry, { open: [live], alt: { data: { status: 'RUNNING' } } }), { state: 'searching', alternatives: true })
-  assert.deepEqual(batchRow(entry, { open: [live], alt: { data: undefined } }), { state: 'searching', alternatives: true })
+  assert.deepEqual(batchRow(entry, { open: [live], alt: alt({ data: { status: 'RUNNING' } }) }), { state: 'searching', alternatives: true })
+  assert.deepEqual(batchRow(entry, { open: [live], alt: alt({ data: undefined }) }), { state: 'searching', alternatives: true })
   // 못 찾음 · 작업을 못 읽음: 원래 제안 그대로, 안내만 붙인다
-  assert.deepEqual(batchRow(entry, { open: [live], alt: { data: { status: 'FAILED', errorCode: 'GENERATION_FAILED' } } }), { state: 'ready', suggestion: live, altFailed: 'GENERATION_FAILED' })
-  assert.deepEqual(batchRow(entry, { open: [live], alt: { isError: true } }), { state: 'ready', suggestion: live, altFailed: null })
+  assert.deepEqual(batchRow(entry, { open: [live], alt: alt({ data: { status: 'FAILED', errorCode: 'GENERATION_FAILED' } }) }), { state: 'ready', suggestion: live, altFailed: 'GENERATION_FAILED' })
+  assert.deepEqual(batchRow(entry, { open: [live], alt: alt({ isError: true }) }), { state: 'ready', suggestion: live, altFailed: null })
   // 찾음: 새 버전(같은 품목)이 목록에 있으면 그것
   const next = { suggestionId: 13, status: 'PENDING', payload: { itemId: 86 } }
-  assert.deepEqual(batchRow(entry, { open: [next], alt: { data: { status: 'SUCCEEDED', suggestionId: 13 } } }), { state: 'ready', suggestion: next })
+  assert.deepEqual(batchRow(entry, { open: [next], alt: alt({ data: { status: 'SUCCEEDED', suggestionId: 13 } }) }), { state: 'ready', suggestion: next })
+  // 예전에 다른 제안으로 찾다 실패한 기록: 지금 제안과 다르면 안내를 붙이지 않는다 (같은 탭에서 같은 품목으로 새 묶음)
+  const later = { suggestionId: 20, status: 'PENDING', payload: { itemId: 86 } }
+  assert.deepEqual(batchRow(entry, { open: [later], alt: alt({ data: { status: 'FAILED', errorCode: 'GENERATION_FAILED' } }) }), { state: 'ready', suggestion: later })
   // 대안 탐색이 없으면 지금과 같다
   assert.deepEqual(batchRow(entry, { open: [live] }), { state: 'ready', suggestion: live })
 })
 
-test('대안 탐색 작업은 품목 번호별로 탭 저장소에 남는다', () => {
+test('대안 탐색 작업은 품목 번호별로 시작한 제안과 함께 남고, 주문을 마치면 지운다', () => {
   const store = new Map()
   const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
-  saveBatchAltJob(storage, 86, 61)
-  saveBatchAltJob(storage, 86, 62) // 다시 찾으면 마지막 작업
-  saveBatchPick(storage, 9, 'C2')   // 고른 후보와 따로 둔다
-  assert.deepEqual(readBatchAltJobs(storage), { 86: 62 })
-  assert.deepEqual(readBatchPicks(storage), { 9: 'C2' })
+  saveBatchAltJob(storage, 86, 61, 12)
+  saveBatchAltJob(storage, 86, 62, 12) // 다시 찾으면 마지막 작업
+  saveBatchAltJob(storage, 87, 70, 15)
+  saveBatchPick(storage, 12, 'C2')    // 고른 후보와 따로 둔다
+  saveBatchPick(storage, 15, 'C1')
+  assert.deepEqual(readBatchAltJobs(storage), { 86: { jobId: 62, suggestionId: 12 }, 87: { jobId: 70, suggestionId: 15 } })
+  // 승인한 품목(86 · 제안 12)만 지운다
+  forgetBatchItems(storage, { itemIds: [86], suggestionIds: [12] })
+  assert.deepEqual(readBatchAltJobs(storage), { 87: { jobId: 70, suggestionId: 15 } })
+  assert.deepEqual(readBatchPicks(storage), { 15: 'C1' })
+  // 예전 형식(작업 번호만) · 깨진 칸은 읽지 않는다
+  store.set(BATCH_ALT_JOBS_KEY, JSON.stringify({ 86: 61, 87: { jobId: 70 }, 88: { jobId: 71, suggestionId: 16 } }))
+  assert.deepEqual(readBatchAltJobs(storage), { 88: { jobId: 71, suggestionId: 16 } })
+})
+
+test('한 번에 주문하기 결과 안내: 승인 일부 실패와 주문서 실패를 함께 알린다', () => {
+  // 승인 1개 실패 + 쇼핑몰 연결이 필요해 주문서 실패
+  const auth = batchResultNotice({ approvedCount: 2, failedCount: 1, madeCount: 0, notMade: [{ supplierName: '새벽곳간', code: 'MALL_AUTH_REQUIRED', message: '연결 필요' }] })
+  assert.match(auth.text, /^1개는 승인하지 못했어요/)
+  assert.match(auth.text, /2개는 승인했어요/)
+  assert.match(auth.text, /새벽곳간 연결이 필요해 주문서를 만들지 못했어요/)
+  assert.deepEqual([auth.tone, auth.action], ['error', 'mall'])
+  // 승인 1개 실패 + 다른 이유로 주문서 실패 + 다른 주문서는 만듦
+  const other = batchResultNotice({ approvedCount: 3, failedCount: 1, madeCount: 1, notMade: [{ supplierName: '한바구니', code: 'REQUEST_FAILED', message: '실행기에 연결하지 못했어요' }] })
+  assert.match(other.text, /주문서 1개를 만들고 있어요/)
+  assert.match(other.text, /주문서 1개를 만들지 못했어요 \(실행기에 연결하지 못했어요\)/)
+  assert.equal(other.action, 'queue')
+  // 승인만 일부 실패, 주문서는 다 만듦
+  const onlyFailed = batchResultNotice({ approvedCount: 1, failedCount: 2, madeCount: 1 })
+  assert.equal(onlyFailed.text, '2개는 승인하지 못했어요. 품목 아래 이유를 확인해 주세요. 1개는 승인했어요. 주문서 1개를 만들고 있어요.')
+  assert.equal(onlyFailed.action, null)
+})
+
+test('발주 현황 처음 탭: 제안을 처음 받았을 때 한 번 정하고, 받는 중에는 정하지 않는다', () => {
+  assert.equal(firstOrderTab({ isPending: true }), null)
+  assert.equal(firstOrderTab({ isSuccess: true, data: [{ suggestionId: 1 }] }), 'review')
+  assert.equal(firstOrderTab({ isSuccess: true, data: [] }), 'progress')
+  assert.equal(firstOrderTab({ isError: true }), 'progress')
 })

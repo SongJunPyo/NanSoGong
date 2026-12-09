@@ -1,3 +1,4 @@
+import { useCallback, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
 import InventoryTabs from '@/features/inventory/components/InventoryTabs'
@@ -6,7 +7,7 @@ import { Button, Card, H2, HeadRow, P, Pill } from '@/components/common/ui'
 import { ButtonLoading } from '@/components/ui/loading'
 import { won } from '@/lib/format'
 import { useActivePurchaseOrders, useDonePurchaseOrders, useOpenPurchaseSuggestions, useOrderQueues } from '@/features/purchase/suggestionQueries'
-import { queueSummary } from '@/features/purchase/suggestionModel'
+import { firstOrderTab, queueSummary } from '@/features/purchase/suggestionModel'
 import { FROM_LIST, FROM_ORDERS } from '@/features/purchase/useBackToList'
 import { EmptyState } from '@/components/ui/empty-state'
 
@@ -26,7 +27,7 @@ const TABS = [
  *     품목 화면이 '입고 예정으로 충분'이라고 할 때 사장님이 여기서 찾을 수 있게 한다. 주문 대기의 뒤로 가기가 이 화면으로 오게 FROM_ORDERS 를 넘긴다
  *   카드를 누르면 발주 상세(26) → 받을 줄이 남았으면 [입고 확인](27). 결제 전 쇼핑몰 발주는 결제 화면(24-4)
  *   ?tab= : 열 탭. 탭을 누르면 주소에 남겨(기록은 쌓지 않음) 하위 화면에서 돌아와도 같은 탭이다
- *     주소에 없으면 검토할 제안이 있을 때 [검토 대기], 없으면 [진행 중]
+ *     주소에 없으면 제안을 처음 받았을 때 한 번만 정해 주소에 고정한다: 검토할 제안이 있으면 [검토 대기], 없거나 못 읽으면 [진행 중]
  *     ?tab=issue: 승인한 품목에 쿠팡 등 직접 주문이 있으면 '실패·확인 필요'로 연다 — 사장님이 손볼 발주부터
  */
 export default function OrderListPage() {
@@ -36,13 +37,22 @@ export default function OrderListPage() {
   const waiting = queueSummary(useOrderQueues().data)
   const [params, setParams] = useSearchParams()
   const asked = TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : null
-  const tab = asked ?? (suggestions.data?.length ? 'review' : 'progress')
-  const setTab = (id) =>
-    setParams((prev) => {
-      const next = new URLSearchParams(prev)
-      next.set('tab', id)
-      return next
-    }, { replace: true })
+  // 주소에 탭이 없으면 제안을 처음 받았을 때 한 번만 정해 주소에 고정한다 (firstOrderTab).
+  //   정하기 전에는 탭을 고르지 않고 불러오는 중을 보여 준다: [진행 중]을 보이다 [검토 대기]로 넘어가거나, 다시 읽을 때 탭이 바뀌지 않게
+  const firstTab = asked ? null : firstOrderTab(suggestions)
+  const tab = asked ?? firstTab
+  const setTab = useCallback(
+    (id) =>
+      setParams((prev) => {
+        const next = new URLSearchParams(prev)
+        next.set('tab', id)
+        return next
+      }, { replace: true }),
+    [setParams],
+  )
+  useEffect(() => {
+    if (firstTab) setTab(firstTab)
+  }, [firstTab, setTab])
   const list = tab === 'done' ? done : active
   const activeOrders = active.data ?? []
   const count = (id) =>
@@ -87,7 +97,9 @@ export default function OrderListPage() {
           )
         })}
       </div>
-      {tab === 'review' ? (
+      {tab === null ? (
+        <p role="status" className="py-10 text-center text-label text-ink-sub">발주 현황을 불러오고 있어요</p>
+      ) : tab === 'review' ? (
         <ReviewList suggestions={suggestions} />
       ) : list.isPending ? (
         <p role="status" className="py-10 text-center text-label text-ink-sub">발주 현황을 불러오고 있어요</p>

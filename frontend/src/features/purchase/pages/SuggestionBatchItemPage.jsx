@@ -66,7 +66,7 @@ function Item({ suggestion, fromBatch }) {
   // 대안 탐색: 이 품목에 남은 작업이 있으면 이어서 본다. 이 화면에서 찾는 중을 본 작업만 결과로 옮긴다
   //   (예전에 끝난 작업의 새 버전으로 옮기면, 그 뒤 수량을 고친 더 새 버전을 두고 옛 버전으로 가게 된다)
   const alternatives = useSearchAlternatives()
-  const [altJobId, setAltJobId] = useState(() => Number(readBatchAltJobs(storage())[String(itemId)]) || null)
+  const [altJobId, setAltJobId] = useState(() => readBatchAltJobs(storage())[String(itemId)]?.jobId ?? null)
   const [watching, setWatching] = useState(false)
   const altJob = useSuggestionJob(altJobId)
   const altView = !altJobId ? null : altJob.isError ? { state: 'failed', errorCode: null } : jobView(altJob.data)
@@ -82,7 +82,7 @@ function Item({ suggestion, fromBatch }) {
   const searchAlternatives = () =>
     alternatives.mutate(suggestion.suggestionId, {
       onSuccess: (job) => {
-        saveBatchAltJob(storage(), itemId, job.jobId)
+        saveBatchAltJob(storage(), itemId, job.jobId, suggestion.suggestionId)
         setAltJobId(job.jobId)
         setWatching(true)
       },

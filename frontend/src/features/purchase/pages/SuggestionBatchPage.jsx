@@ -10,7 +10,7 @@ import { useInventoryItemsById } from '@/features/inventory/queries'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import {
   BATCH_PATH, arrivalText, batchChecked, batchClosedText, batchItemName, batchPlan, batchRow, candidateView, jobFailText, jobView, manualLines, parseBatch,
-  pickedCandidate, readBatchAltJobs, readBatchPicks,
+  batchResultNotice, forgetBatchItems, pickedCandidate, readBatchAltJobs, readBatchPicks,
 } from '@/features/purchase/suggestionModel'
 import {
   useCandidateNames, useCreateCheckout, useDecideSuggestion, useOpenPurchaseSuggestions, useOrderQueues, usePurchaseSuggestionsById, useSuggestionJobs,
@@ -54,7 +54,7 @@ function Batch({ entries }) {
   const open = useOpenPurchaseSuggestions()
   // 발주 수정(24-7)에서 [대안 추천 받기]로 시작한 작업 { 품목 번호: 작업 번호 }. 돌아와 이 화면이 새로 그려질 때 읽는다
   const [altJobs] = useState(() => readBatchAltJobs(typeof window === 'undefined' ? null : window.sessionStorage))
-  const altJobOf = (entry) => (altJobs[String(entry.itemId)] ? Number(altJobs[String(entry.itemId)]) : null)
+  const altJobOf = (entry) => altJobs[String(entry.itemId)]?.jobId ?? null
   const jobs = useSuggestionJobs([...entries.map((entry) => entry.jobId), ...entries.map(altJobOf)].filter(Boolean))
   const items = useInventoryItemsById(entries.map((entry) => entry.itemId))
   const names = useCandidateNames()
@@ -65,6 +65,7 @@ function Batch({ entries }) {
   // 발주 수정(24-7)에서 고른 후보. 그 화면에서 돌아오면 이 화면이 새로 그려지며 다시 읽는다
   const [picks] = useState(() => readBatchPicks(typeof window === 'undefined' ? null : window.sessionStorage))
   const [errors, setErrors] = useState({})                    // 승인하지 못한 품목 번호 → 서버 메시지
+  const [notice, setNotice] = useState(null)                  // 승인 일부 실패 뒤 결과 안내 { text, tone, action } (토스트가 사라져도 남긴다)
   const [running, setRunning] = useState(false)
   const [manual, setManual] = useState(null)                  // 단골 가게 승인 뒤 { step, order, supplierName, contact }
 
@@ -75,8 +76,8 @@ function Batch({ entries }) {
   const fetched = usePurchaseSuggestionsById(entries.filter((entry) => !listed(entry)).map(madeId).filter(Boolean))
   const rows = entries.map((entry) => {
     const id = madeId(entry)
-    const alt = altJobOf(entry)
-    const row = batchRow(entry, { open: openList, job: entry.jobId ? jobs.get(entry.jobId) : null, fetched: id ? fetched.get(id) : null, alt: alt ? jobs.get(alt) : null })
+    const alt = altJobs[String(entry.itemId)]
+    const row = batchRow(entry, { open: openList, job: entry.jobId ? jobs.get(entry.jobId) : null, fetched: id ? fetched.get(id) : null, alt: alt ? { job: jobs.get(alt.jobId), suggestionId: alt.suggestionId } : null })
     const name = row.suggestion ? batchItemName(row.suggestion) : items[entry.itemId]?.data?.name ?? `품목 ${entry.itemId}`
     return { ...row, entry, name }
   })
@@ -98,16 +99,24 @@ function Batch({ entries }) {
   const orderAll = async () => {
     setRunning(true)
     setErrors({})
+    setNotice(null)
     const approved = []
+    const approvedRows = []
     const failed = {}
     for (const row of chosen) {
       try {
         const candidateId = pickedCandidate(row.suggestion, picks).candidateId
         approved.push(await decide.mutateAsync({ suggestionId: row.suggestion.suggestionId, decision: 'APPROVED', candidateId }))
+        approvedRows.push(row)
       } catch (error) {
         failed[row.entry.itemId] = error.message
       }
     }
+    // 승인한 품목은 이번 묶음이 끝났다: 고른 후보 · 대안 탐색 기록을 지운다
+    forgetBatchItems(typeof window === 'undefined' ? null : window.sessionStorage, {
+      itemIds: approvedRows.map((row) => row.entry.itemId),
+      suggestionIds: approvedRows.map((row) => row.suggestion.suggestionId),
+    })
     // 쇼핑몰 주문 대기마다 주문서 하나 (같은 쇼핑몰 품목은 같은 주문 대기에 모인다)
     const orders = [...new Map(approved.filter((result) => result.purchaseOrder?.orderMethod === 'BROWSER').map((result) => [result.purchaseOrder.id, result.purchaseOrder])).values()]
     const manualResults = approved.filter((result) => result.purchaseOrder?.orderMethod === 'MANUAL')
@@ -126,9 +135,16 @@ function Batch({ entries }) {
     const failedCount = Object.keys(failed).length
     if (failedCount > 0) {
       // 승인하지 못한 품목은 이 화면에 남긴다. 승인한 품목의 주문서는 그대로 만든다 (다 만들면 AI 도우미가 알린다)
+      //   주문서를 만들지 못한 것(쇼핑몰 연결 필요 등)도 같은 안내에 넣어, 이 화면에 남아 있어도 알 수 있게 한다
       setErrors(failed)
-      const done = approved.length ? `${approved.length}개는 승인했어요${made.length ? ' · 주문서를 만들고 있어요' : ''}. ` : ''
-      toast(`${done}${failedCount}개는 승인하지 못했어요. 이유를 확인해 주세요`, { tone: 'error' })
+      const result = batchResultNotice({
+        approvedCount: approved.length,
+        failedCount,
+        madeCount: made.length,
+        notMade: notMade.map(({ order, error }) => ({ supplierName: order.supplierName, code: error.code, message: error.message })),
+      })
+      setNotice(result)
+      toast(result.text, { tone: result.tone })
       return
     }
     if (notMade.length > 0) {
@@ -169,6 +185,14 @@ function Batch({ entries }) {
         <P tone="ink">이번에 고른 {entries.length}개 품목이에요. 한 번에 승인하고 주문서까지 만들어요.</P>
         <P small>살 곳을 바꾸거나 수량을 고치려면 [발주 수정]을 눌러 주세요. 보류 · 반려도 거기서 해요.</P>
       </div>
+
+      {notice && (
+        <Card tone={notice.tone === 'error' ? 'amber' : 'line'}>
+          <p role="alert" className="text-label text-ink">{notice.text}</p>
+          {notice.action === 'mall' && <Button variant="outline" to={MALL_SETTINGS}>쇼핑몰 연결하기</Button>}
+          {notice.action === 'queue' && <Button variant="outline" to="/orders/queue">주문 대기 보기</Button>}
+        </Card>
+      )}
 
       <ul className="flex flex-col gap-3" aria-label="이번에 고른 품목">
         {rows.map((row) => (

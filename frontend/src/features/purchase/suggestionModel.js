@@ -280,17 +280,19 @@ export function parseBatch(items) {
  *   searching: AI 가 찾는 중이거나, 만든 제안을 아직 읽는 중
  *   failed: AI 가 찾지 못했거나 작업을 읽지 못했다 (errorCode)
  *   closed: 그 제안이 이미 끝났다 (status = 승인 · 반려 · 만료 등. 상세에서 따로 승인한 경우)
- *   대안 탐색(발주 수정의 [대안 추천 받기], alt = 그 작업 { data, isError }):
+ *   대안 탐색(발주 수정의 [대안 추천 받기], alt = { job: { data, isError }, suggestionId: 시작한 제안 }):
  *     찾는 중이면 searching(alternatives) — 대안이 오기 전의 옛 제안으로 승인되지 않게 주문을 막는다
- *     못 찾았으면 원래 제안이 그대로라 ready 에 altFailed(errorCode) 를 붙인다. 찾았으면 새 버전(같은 품목)이 ready 다
- * @param open 결정 전 발주 제안 목록 · job { data, isError } · fetched 만든 제안을 번호로 읽은 것 { data, isError } · alt 대안 탐색 작업
+ *     못 찾았으면 원래 제안이 그대로라 ready 에 altFailed(errorCode) 를 붙인다. 지금 제안이 그 작업을 시작한 제안일 때만
+ *     (다른 제안이면 예전에 같은 품목으로 찾은 기록이라 무시한다). 찾았으면 새 버전(같은 품목)이 ready 다
+ * @param open 결정 전 발주 제안 목록 · job { data, isError } · fetched 만든 제안을 번호로 읽은 것 { data, isError } · alt 대안 탐색
  */
 export function batchRow(entry, { open = [], job = null, fetched = null, alt = null } = {}) {
   if (alt) {
-    const view = alt.isError ? { state: 'failed', errorCode: null } : jobView(alt.data)
+    const view = alt.job?.isError ? { state: 'failed', errorCode: null } : jobView(alt.job?.data)
     if (view.state === 'running') return { state: 'searching', alternatives: true }
     const row = baseBatchRow(entry, { open, job, fetched })
-    return view.state === 'failed' && row.state === 'ready' ? { ...row, altFailed: view.errorCode ?? null } : row
+    const same = row.state === 'ready' && row.suggestion?.suggestionId === alt.suggestionId
+    return view.state === 'failed' && same ? { ...row, altFailed: view.errorCode ?? null } : row
   }
   return baseBatchRow(entry, { open, job, fetched })
 }
@@ -351,10 +353,56 @@ function saveSessionMap(storage, key, id, value) {
 export const readBatchPicks = (storage) => readSessionMap(storage, BATCH_PICKS_KEY)
 /** 고른 후보를 남긴다. 남기지 못하면 추천 후보로 승인된다 */
 export const saveBatchPick = (storage, suggestionId, candidateId) => saveSessionMap(storage, BATCH_PICKS_KEY, suggestionId, candidateId)
-/** 대안 탐색 작업 표 { 품목 번호: 작업 번호 } */
-export const readBatchAltJobs = (storage) => readSessionMap(storage, BATCH_ALT_JOBS_KEY)
-/** 대안 탐색을 시작한 품목의 작업 번호를 남긴다 (한 번에 주문하기가 그 품목을 찾는 중으로 보고 주문을 막는다) */
-export const saveBatchAltJob = (storage, itemId, jobId) => saveSessionMap(storage, BATCH_ALT_JOBS_KEY, itemId, jobId)
+
+/**
+ * 대안 탐색 작업 표 { 품목 번호: { jobId, suggestionId } }. suggestionId = 대안 탐색을 시작한 제안
+ *   모양이 다른 칸(예전 형식 · 깨진 값)은 뺀다
+ */
+export function readBatchAltJobs(storage) {
+  const map = readSessionMap(storage, BATCH_ALT_JOBS_KEY)
+  return Object.fromEntries(Object.entries(map).filter(([, value]) => Number(value?.jobId) > 0 && Number(value?.suggestionId) > 0)
+    .map(([itemId, value]) => [itemId, { jobId: Number(value.jobId), suggestionId: Number(value.suggestionId) }]))
+}
+/** 대안 탐색을 시작한 품목의 작업 번호 · 시작한 제안 번호를 남긴다 (한 번에 주문하기가 그 품목을 찾는 중으로 보고 주문을 막는다) */
+export const saveBatchAltJob = (storage, itemId, jobId, suggestionId) =>
+  saveSessionMap(storage, BATCH_ALT_JOBS_KEY, itemId, { jobId: Number(jobId), suggestionId: Number(suggestionId) })
+
+/** 주문을 마친(승인한) 품목의 고른 후보 · 대안 탐색 작업을 지운다. 같은 탭에서 나중에 같은 품목으로 묶음을 만들 때 섞이지 않게 */
+export function forgetBatchItems(storage, { itemIds = [], suggestionIds = [] }) {
+  const drop = (key, ids) => {
+    const map = readSessionMap(storage, key)
+    for (const id of ids) delete map[String(id)]
+    try {
+      storage?.setItem(key, JSON.stringify(map))
+    } catch {
+      // 지우지 못해도 다음 묶음은 제안 번호로 걸러진다 (batchRow 의 alt.suggestionId · pickedCandidate)
+    }
+  }
+  drop(BATCH_PICKS_KEY, suggestionIds)
+  drop(BATCH_ALT_JOBS_KEY, itemIds)
+}
+
+/**
+ * [N개 승인하고 주문서 만들기] 결과 안내 (승인 일부 실패 · 주문서 실패를 함께 알린다)
+ * @param notMade 만들지 못한 주문서 [{ supplierName, code, message }]
+ * @returns {{ text, tone, action: 'mall' | 'queue' | null }} action: 안내에 붙일 이동 (쇼핑몰 연결 화면 · 주문 대기)
+ */
+export function batchResultNotice({ approvedCount = 0, failedCount = 0, madeCount = 0, notMade = [] }) {
+  const parts = []
+  if (failedCount > 0) parts.push(`${failedCount}개는 승인하지 못했어요. 품목 아래 이유를 확인해 주세요.`)
+  if (approvedCount > 0) parts.push(`${approvedCount}개는 승인했어요.`)
+  if (madeCount > 0) parts.push(`주문서 ${madeCount}개를 만들고 있어요.`)
+  const auth = notMade.filter((row) => row.code === 'MALL_AUTH_REQUIRED')
+  const other = notMade.filter((row) => row.code !== 'MALL_AUTH_REQUIRED')
+  if (auth.length > 0) {
+    parts.push(`${auth.map((row) => row.supplierName ?? '쇼핑몰').join(' · ')} 연결이 필요해 주문서를 만들지 못했어요. 승인한 품목은 주문 대기에 있어요.`)
+  }
+  if (other.length > 0) {
+    parts.push(`주문서 ${other.length}개를 만들지 못했어요${other[0].message ? ` (${other[0].message})` : ''}. 주문 대기에서 [주문서 만들기]를 다시 눌러 주세요.`)
+  }
+  const bad = failedCount > 0 || notMade.length > 0
+  return { text: parts.join(' '), tone: bad ? 'error' : 'info', action: auth.length > 0 ? 'mall' : other.length > 0 ? 'queue' : null }
+}
 
 /** 묶음에서 승인할 후보: 고른 후보가 그 제안에 있으면 그것, 아니면 추천(첫) 후보. 수량을 고쳐 새 버전이 되면 번호가 바뀔 수 있다 */
 export function pickedCandidate(suggestion, picks = {}) {
@@ -400,6 +448,16 @@ export function batchItemName(suggestion) {
   const candidates = suggestion?.payload?.candidates ?? []
   const manual = candidates.find(isManualCandidate)
   return manual?.productName ?? suggestion?.title?.replace(/ 발주$/, '') ?? '품목'
+}
+
+/**
+ * 발주 현황(26-0)을 주소에 ?tab= 없이 열었을 때 처음 열 탭. 결정 전 제안 조회 { isSuccess, isError, data } 로 정한다
+ *   검토할 제안이 있으면 'review', 없거나 못 읽었으면 'progress', 아직 받는 중이면 null (정하지 않는다 → 화면은 불러오는 중)
+ */
+export function firstOrderTab(suggestions) {
+  if (suggestions?.isSuccess) return suggestions.data?.length ? 'review' : 'progress'
+  if (suggestions?.isError) return 'progress'
+  return null
 }
 
 /** 도착 예정일 '2026-12-05' → '12월 5일 도착 예정'. 없으면 '도착일 미정' */
