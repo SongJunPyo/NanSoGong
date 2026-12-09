@@ -8,7 +8,7 @@ import InventoryTabs from '@/features/inventory/components/InventoryTabs'
 import InventoryHeader from '@/features/inventory/components/InventoryHeader'
 import ReorderBasisTip from '@/features/inventory/components/ReorderBasisTip'
 import ShortageOverview from '@/features/inventory/components/ShortageOverview'
-import { useDeactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
+import { useDeactivateInventoryItem, useReactivateInventoryItem, useStockSummaries } from '@/features/inventory/queries'
 import { useOpenSuggestionByItem } from '@/features/purchase/suggestionQueries'
 import {
   STOCK_STATUS, STOCK_TABS, baseText, compareCategory, formatStockTime, inventoryItemEmoji, policyAction, sortByStatus, statusHint, stockQtyParts, rowThresholdText,
@@ -111,6 +111,7 @@ export default function InventoryPage() {
   const [showInactive, setShowInactive] = useState(false) // 사용 중지 품목 보기 (#178 정할 것 6)
   const stocks = useStockSummaries({ active: !showInactive })
   const deactivate = useDeactivateInventoryItem()
+  const reactivate = useReactivateInventoryItem()
   const desktop = useIsDesktop()
   const [tab, setTab] = useState(() => STOCK_TABS.find((entry) => entry.statuses?.includes(params.get('status')))?.key ?? 'all')
   const [searching, setSearching] = useState(false)
@@ -128,7 +129,7 @@ export default function InventoryPage() {
   const groups = groupByCategory(shown)
   const toggleGroup = (name) => setClosed((list) => (list.includes(name) ? list.filter((x) => x !== name) : [...list, name]))
 
-  // 사용 중지 = 확인 창 → 바로 서버 요청. 다시 켜는 API 가 없어서 되돌리기는 없다
+  // 사용 중지 = 확인 창 → 바로 서버 요청. 되돌리기는 '사용 중지 품목 보기'의 [다시 사용]
   const confirmDeactivate = () => {
     const row = deactivating
     setDeactivating(null)
@@ -137,6 +138,14 @@ export default function InventoryPage() {
       onError: (err) => toast(err.message, { tone: 'error' }),
     })
   }
+
+  // 다시 사용 = 되돌릴 수 있는 행동이라 확인 창 없이 바로. 같은 이름의 사용 중 품목이 있으면 서버 문구(409) 그대로
+  const reactivateRow = (row) =>
+    reactivate.mutate(row.itemId, {
+      onSuccess: () => toast(`${row.name}을 다시 사용해요`),
+      onError: (err) => toast(err.message, { tone: 'error' }),
+    })
+  const reactivatingId = reactivate.isPending ? reactivate.variables : null
 
   let body
   if (!storeId) {
@@ -165,7 +174,7 @@ export default function InventoryPage() {
     )
   } else if (desktop) {
     body = (
-      <InventoryTable groups={groups} closed={closed} onToggle={toggleGroup} onDeactivate={setDeactivating} openSuggestions={openSuggestions} inactive={showInactive} />
+      <InventoryTable groups={groups} closed={closed} onToggle={toggleGroup} onDeactivate={setDeactivating} onReactivate={reactivateRow} reactivatingId={reactivatingId} openSuggestions={openSuggestions} inactive={showInactive} />
     )
   } else {
     body = groups.map((g) => (
@@ -175,7 +184,7 @@ export default function InventoryPage() {
           <ul className="flex flex-col gap-3">
             {g.items.map((row) => (
               <li key={row.itemId}>
-                <ItemCard row={row} onDeactivate={() => setDeactivating(row)} suggestionId={openSuggestions.get(row.itemId)} inactive={showInactive} />
+                <ItemCard row={row} onDeactivate={() => setDeactivating(row)} onReactivate={() => reactivateRow(row)} reactivating={reactivatingId === row.itemId} suggestionId={openSuggestions.get(row.itemId)} inactive={showInactive} />
               </li>
             ))}
           </ul>
@@ -287,7 +296,7 @@ export default function InventoryPage() {
         open={Boolean(deactivating)}
         onOpenChange={(open) => !open && setDeactivating(null)}
         title="품목 사용을 중지할까요?"
-        description={`${deactivating?.name ?? ''}을 재고 목록에서 빼요. 지금은 다시 사용으로 바꿀 수 없어요.`}
+        description={`${deactivating?.name ?? ''}을 재고 목록에서 빼요. '사용 중지 품목 보기'에서 다시 사용으로 바꿀 수 있어요.`}
         confirmLabel="사용 중지"
         tone="danger"
         onConfirm={confirmDeactivate}
@@ -345,7 +354,7 @@ function QtyText({ row, size = 'card' }) {
 }
 
 /** 앱: 재고 카드 — 숫자 간격은 관련 정보 4px(gap-1) / 묶음 사이 12px(gap-3) */
-function ItemCard({ row, onDeactivate, suggestionId, inactive }) {
+function ItemCard({ row, onDeactivate, onReactivate, reactivating, suggestionId, inactive }) {
   const action = inactive ? null : primaryAction(row)
   // 부족인데 막대가 있으면 막대 아래 '검토 기준'과 겹치므로 이유 줄을 생략한다
   const hasBar = row.targetQty !== null && row.targetQty !== undefined && row.estimatedQty !== null
@@ -401,7 +410,23 @@ function ItemCard({ row, onDeactivate, suggestionId, inactive }) {
           {action.label}
         </Link>
       )}
+      {inactive && <ReactivateButton name={row.name} onClick={onReactivate} pending={reactivating} className="relative z-10 min-h-12 w-full" />}
     </div>
+  )
+}
+
+/** 사용 중지 품목을 다시 사용 — 앱 카드는 폭 전체, 웹 표는 행동 칸 */
+function ReactivateButton({ name, onClick, pending, className = '' }) {
+  return (
+    <button
+      type="button"
+      aria-label={`${name} 다시 사용`}
+      onClick={onClick}
+      disabled={pending}
+      className={`inline-flex items-center justify-center rounded-input border border-woori-deep px-4 text-label font-bold text-woori-deep hover:bg-woori-tint disabled:opacity-50 ${className}`}
+    >
+      {pending ? '바꾸는 중' : '다시 사용'}
+    </button>
   )
 }
 
@@ -490,7 +515,7 @@ function MoreMenu({ row, onDeactivate }) {
  *   (분류마다 표를 따로 그리면 열 위치가 표마다 달라 위아래 비교가 안 된다 → 열 너비 고정 · 머리줄 한 번)
  *   이유 · 목표 · 재고 계산 시각은 표 칸에서 잘려서 막대 옆 ⓘ 말풍선으로 옮겼다. 열린 추천이 있는 부족 품목은 ⋮ 왼쪽에 '추천 대기 중'
  */
-function InventoryTable({ groups, closed, onToggle, onDeactivate, openSuggestions, inactive }) {
+function InventoryTable({ groups, closed, onToggle, onDeactivate, onReactivate, reactivatingId, openSuggestions, inactive }) {
   return (
     <div className="overflow-hidden rounded-card border border-line">
       <table className="w-full table-fixed text-left">
@@ -560,6 +585,9 @@ function InventoryTable({ groups, closed, onToggle, onDeactivate, openSuggestion
                           >
                             {action.label}
                           </Link>
+                        )}
+                        {inactive && (
+                          <ReactivateButton name={row.name} onClick={() => onReactivate(row)} pending={reactivatingId === row.itemId} className="h-10" />
                         )}
                       </td>
                       <td className="py-3 pr-3 text-right">{!inactive && <MoreMenu row={row} onDeactivate={() => onDeactivate(row)} />}</td>

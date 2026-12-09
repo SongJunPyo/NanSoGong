@@ -127,6 +127,21 @@ public class InventoryItemService {
         log.info("품목 사용 중지 storeId={} itemId={}", storeId, itemId);
     }
 
+    /** 다시 사용. 그사이 같은 이름의 사용 중 품목을 새로 만들었으면 409. 이미 사용 중인 품목이면 그대로 둔다 */
+    @Transactional
+    public void reactivate(Long memberId, Long storeId, Long itemId) {
+        storeService.checkOwner(memberId, storeId);
+        InventoryItem item = find(storeId, itemId);
+        if (item.isActive()) {
+            return;
+        }
+        if (inventoryItemRepository.existsByStoreIdAndNameAndActiveTrueAndIdNot(storeId, item.getName(), itemId)) {
+            throw duplicateName(item.getName());
+        }
+        item.reactivate();
+        log.info("품목 다시 사용 storeId={} itemId={}", storeId, itemId);
+    }
+
     /** 품목 구매 설정 (주 거래처 + 구매 설정). 없거나 다른 매장 품목이면 404 */
     @Transactional(readOnly = true)
     public InventoryPurchaseSettingResponse getPurchaseSetting(Long memberId, Long storeId, Long itemId) {

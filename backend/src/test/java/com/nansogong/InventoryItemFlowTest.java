@@ -156,7 +156,22 @@ class InventoryItemFlowTest {
                 .andExpect(jsonPath("$.content[*].id").value(hasItem(itemId.intValue())));
 
         // 지운 게 아니라서 같은 이름으로 새 품목을 만들 수 있다
-        createItem("우유");
+        Long newMilkId = createItem("우유");
+
+        // 같은 이름의 사용 중 품목이 있으면 다시 사용은 409 이고 그대로 중지 상태다
+        call(patch(baseUrl + "/" + itemId + "/reactivate")).andExpect(status().isConflict());
+        call(get(baseUrl + "/" + itemId)).andExpect(jsonPath("$.active").value(false));
+
+        // 새 품목을 중지하면 옛 품목을 다시 쓸 수 있다 → 204, 두 번 해도 204
+        call(patch(baseUrl + "/" + newMilkId + "/deactivate")).andExpect(status().isNoContent());
+        call(patch(baseUrl + "/" + itemId + "/reactivate")).andExpect(status().isNoContent());
+        call(patch(baseUrl + "/" + itemId + "/reactivate")).andExpect(status().isNoContent());
+        call(get(baseUrl + "/" + itemId)).andExpect(jsonPath("$.active").value(true));
+        call(get(baseUrl).param("active", "true"))
+                .andExpect(jsonPath("$.content[*].id").value(hasItem(itemId.intValue())));
+
+        // 없는 품목 → 404
+        call(patch(baseUrl + "/999999999/reactivate")).andExpect(status().isNotFound());
     }
 
     @Test
@@ -201,6 +216,7 @@ class InventoryItemFlowTest {
                 {"name": "몰래 수정", "itemType": "INGREDIENT"}
                 """)).andExpect(status().isForbidden());
         call(patch(theirItemUrl + "/deactivate")).andExpect(status().isForbidden());
+        call(patch(theirItemUrl + "/reactivate")).andExpect(status().isForbidden());
         // 없는 매장도 403 (있는 매장인지 알려 주지 않는다)
         call(get("/api/stores/999999999/inventory-items")).andExpect(status().isForbidden());
 
