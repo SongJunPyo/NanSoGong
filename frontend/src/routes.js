@@ -113,7 +113,7 @@ export const ROUTES = [
   ['24-1 발주 제안 상세 (후보 고르기 · 수량 고치기 · 승인)', '/orders/recommendation/:suggestionId', SuggestionDetailPage, 'UF-12'],
   ['24-2 발주 제안 찾는 중', '/orders/recommendation/jobs/:jobId', SuggestionJobPage, 'UF-12'],
   ['24-6 한 번에 주문하기 (AI 발주 추천 묶음 승인)', '/orders/recommendation/batch', SuggestionBatchPage, 'UF-12'],
-  ['24-7 품목 손보기 (한 번에 주문하기의 [자세히], 승인 없음)', '/orders/recommendation/batch/:suggestionId', SuggestionBatchItemPage, 'UF-12'],
+  ['24-7 발주 수정 (한 번에 주문하기의 [발주 수정], 승인 없음)', '/orders/recommendation/batch/:suggestionId', SuggestionBatchItemPage, 'UF-12'],
   ['24-3 쇼핑몰별 주문 대기', '/orders/queue', OrderQueuePage, 'UF-13'],
   ['24-4 결제만 남았어요', '/orders/checkout', CheckoutPage, 'UF-13'],
   ['24-5 결제 돌아오기', '/orders/checkout/return', CheckoutReturnPage, 'UF-13'],

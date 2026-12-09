@@ -308,7 +308,7 @@ export function batchClosedText(status) {
   return '이미 끝난 제안이에요'
 }
 
-// 품목 손보기(24-7)에서 고른 후보: 서버에 저장하는 결정이 아니라 브라우저 탭(sessionStorage)에 제안 번호별로 둔다
+// 발주 수정(24-7)에서 고른 후보: 서버에 저장하는 결정이 아니라 브라우저 탭(sessionStorage)에 제안 번호별로 둔다
 export const BATCH_PICKS_KEY = 'nansogong:purchase-batch-picks'
 
 /** 고른 후보 표 { 제안 번호: 후보 번호 }. 없거나 깨졌으면 빈 표 */

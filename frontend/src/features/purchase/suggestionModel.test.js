@@ -373,7 +373,7 @@ test('묶음 미리보기: 쇼핑몰마다 주문서 하나, 합계, 묶음 밖�
   assert.equal(batchItemName({ title: '우유 발주', payload: { candidates: [C2] } }), '우유')
 })
 
-test('품목 손보기에서 고른 후보: 탭 저장소에 제안 번호별로 남기고, 없으면 추천 후보', () => {
+test('발주 수정에서 고른 후보: 탭 저장소에 제안 번호별로 남기고, 없으면 추천 후보', () => {
   const store = new Map()
   const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
   assert.deepEqual(readBatchPicks(storage), {})

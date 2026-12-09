@@ -22,7 +22,7 @@ const MALL_SETTINGS = '/settings/integrations/malls'
  * 24-6 한 번에 주문하기 — 재고 관리 [AI 발주 추천]에서 품목 여러 개로 [주문하기]를 누른 뒤의 묶음 검토
  *   ?items=품목:j작업,품목:s제안 (batchPath). 이번에 고른 품목만 보여 준다 (발주 제안 목록의 다른 제안은 섞지 않는다)
  *   품목마다 고른 후보(없으면 추천 = 첫 후보)를 보여 주고 체크한다. 보류한 제안은 처음에 체크하지 않는다 (batchChecked)
- *   [자세히] → 품목 손보기(24-7): 후보 고르기 · 수량 고치기 · 보류 · 반려만. 승인은 이 화면에서만 한다
+ *   [발주 수정] → 발주 수정(24-7): 후보 고르기 · 수량 고치기 · 보류 · 반려만. 승인은 이 화면에서만 한다
  *     고른 후보는 sessionStorage 에 두고(readBatchPicks) 돌아와 이 화면이 새로 그려질 때 읽는다
  *   AI 가 아직 찾는 품목이 있으면 버튼을 막는다 (다 찾은 뒤 한 번에)
  *   [N개 승인하고 주문서 만들기]: 체크한 제안을 차례로 승인 → 쇼핑몰마다 주문서 하나씩 만들기 (서버 API 그대로)
@@ -58,7 +58,7 @@ function Batch({ entries }) {
   const decide = useDecideSuggestion()
   const createCheckout = useCreateCheckout()
   const [toggled, setToggled] = useState(() => new Map())     // 사장님이 체크를 바꾼 품목 번호 → 체크 여부 (없으면 보류만 빼고 체크)
-  // 품목 손보기(24-7)에서 고른 후보. 그 화면에서 돌아오면 이 화면이 새로 그려지며 다시 읽는다
+  // 발주 수정(24-7)에서 고른 후보. 그 화면에서 돌아오면 이 화면이 새로 그려지며 다시 읽는다
   const [picks] = useState(() => readBatchPicks(typeof window === 'undefined' ? null : window.sessionStorage))
   const [errors, setErrors] = useState({})                    // 승인하지 못한 품목 번호 → 서버 메시지
   const [running, setRunning] = useState(false)
@@ -156,7 +156,7 @@ function Batch({ entries }) {
     <>
       <div className="flex flex-col gap-1">
         <P tone="ink">이번에 고른 {entries.length}개 품목이에요. 한 번에 승인하고 주문서까지 만들어요.</P>
-        <P small>살 곳을 바꾸거나 수량을 고치려면 [자세히]를 눌러 주세요. 보류 · 반려도 거기서 해요.</P>
+        <P small>살 곳을 바꾸거나 수량을 고치려면 [발주 수정]을 눌러 주세요. 보류 · 반려도 거기서 해요.</P>
       </div>
 
       <ul className="flex flex-col gap-3" aria-label="이번에 고른 품목">
@@ -210,7 +210,7 @@ function Batch({ entries }) {
   )
 }
 
-/** 품목 한 줄: 준비됨(체크 + 고른 후보 + [자세히]) · 찾는 중 · 찾지 못함 · 이미 끝남 */
+/** 품목 한 줄: 준비됨(체크 + 고른 후보 + [발주 수정]) · 찾는 중 · 찾지 못함 · 이미 끝남 */
 function BatchRow({ row, names, picks, checked, error, disabled, onToggle }) {
   if (row.state !== 'ready') {
     const text = row.state === 'searching' ? '살 곳을 찾고 있어요' : row.state === 'failed' ? jobFailText(row.errorCode).title : batchClosedText(row.status)
@@ -242,7 +242,7 @@ function BatchRow({ row, names, picks, checked, error, disabled, onToggle }) {
           state={{ fromBatch: true }}
           className="shrink-0 rounded-md px-2 py-1 text-caption font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"
         >
-          자세히 ›
+          발주 수정 ›
         </Link>
       </div>
       {view ? (
@@ -255,7 +255,7 @@ function BatchRow({ row, names, picks, checked, error, disabled, onToggle }) {
           </div>
         </>
       ) : (
-        <p className="text-caption text-ink-sub">후보가 없어요. [자세히]에서 다시 추천받아 주세요.</p>
+        <p className="text-caption text-ink-sub">후보가 없어요. [발주 수정]에서 반려해 주세요.</p>
       )}
       {error && <p role="alert" className="text-caption text-danger">{error}</p>}
     </section>

@@ -16,7 +16,7 @@ const OPEN = ['PENDING', 'ON_HOLD']
 const storage = () => (typeof window === 'undefined' ? null : window.sessionStorage)
 
 /**
- * 24-7 품목 손보기 — 한 번에 주문하기(24-6)의 [자세히]. 발주 제안 상세(24-1)와 다른 화면이다: 여기서는 승인하지 않는다
+ * 24-7 발주 수정 — 한 번에 주문하기(24-6)의 [발주 수정]. 발주 제안 상세(24-1)와 다른 화면이다: 여기서는 승인하지 않는다
  *   승인은 한 번에 주문하기의 [N개 승인하고 주문서 만들기] 한 곳에서만 한다 (바로 주문하기 · 묶어서 주문하기를 두지 않는다)
  *   [이 후보로 정하기] → 고른 후보를 sessionStorage 에 남기고(saveBatchPick) 묶음으로 돌아간다. 서버에 저장하지 않는다
  *   [수량 고치기] → 새 버전 (POST …/edits). 고른 후보가 새 버전에도 있으면 그 번호로 옮겨 남기고 묶음으로 돌아간다
@@ -30,7 +30,7 @@ export default function SuggestionBatchItemPage() {
   const fromBatch = Boolean(location.state?.fromBatch)
 
   return (
-    <Screen title="품목 손보기" backTo={fromBatch ? -1 : SUGGESTION_LIST}>
+    <Screen title="발주 수정" backTo={fromBatch ? -1 : SUGGESTION_LIST}>
       {suggestion.isPending ? (
         <p role="status" className="py-10 text-center text-label text-ink-sub">발주 제안을 불러오고 있어요</p>
       ) : suggestion.isError ? (

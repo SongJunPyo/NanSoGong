@@ -9,7 +9,7 @@ import { won } from '@/lib/format'
 import { EDIT_REASONS, arrivalText, editLines } from '@/features/purchase/suggestionModel'
 import { useEditSuggestion } from '@/features/purchase/suggestionQueries'
 
-// 발주 제안 상세(24-1)와 한 번에 주문하기의 품목 손보기(24-7)가 같이 쓰는 부품: 후보 카드 · 수량 고치기
+// 발주 제안 상세(24-1)와 한 번에 주문하기의 발주 수정 화면(24-7)이 같이 쓰는 부품: 후보 카드 · 수량 고치기
 
 /** 후보 하나 — 누르면 고른다 (라디오) */
 export function CandidateCard({ view, purchaseUnit, recommended, selected, disabled, onSelect }) {
@@ -59,7 +59,7 @@ export function CandidateCard({ view, purchaseUnit, recommended, selected, disab
 
 /**
  * 수량 고치기 — 후보마다 수량 + 이유 (OTHER 면 설명 필수). 저장하면 새 버전이 생긴다
- * @param onSaved (새 버전) → 저장 뒤 갈 곳은 부르는 화면이 정한다 (상세는 새 버전으로, 품목 손보기는 묶음으로)
+ * @param onSaved (새 버전) → 저장 뒤 갈 곳은 부르는 화면이 정한다 (상세는 새 버전으로, 발주 수정 화면은 묶음으로)
  */
 export function EditSheet({ suggestion, views, purchaseUnit, onClose, onSaved }) {
   const edit = useEditSuggestion()
