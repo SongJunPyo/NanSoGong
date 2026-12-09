@@ -21,6 +21,7 @@ test('재고 HTTP 계약: 주소 · 메서드', async () => {
   await api.createItem(11, { name: '우유' })
   await api.updateItem(11, 3, { name: '우유' })
   assert.equal(await api.deactivateItem(11, 3), null)
+  assert.equal(await api.reactivateItem(11, 3), null)
   await api.getStockSummaries(11, { statuses: ['SHORTAGE', 'CHECK_NEEDED'], active: true, size: 200 })
   await api.getStockSummaries(11, { name: '', statuses: [] })
   await api.getStockAt(11, 3, { at: '2026-11-30T18:00:00+09:00' })
@@ -36,6 +37,7 @@ test('재고 HTTP 계약: 주소 · 메서드', async () => {
     ['POST', '/api/stores/11/inventory-items'],
     ['PUT', '/api/stores/11/inventory-items/3'],
     ['PATCH', '/api/stores/11/inventory-items/3/deactivate'],
+    ['PATCH', '/api/stores/11/inventory-items/3/reactivate'],
     ['GET', '/api/stores/11/inventory-items/stocks?active=true&status=SHORTAGE&status=CHECK_NEEDED&size=200'],
     ['GET', '/api/stores/11/inventory-items/stocks'],
     // + 는 URL 에서 공백이 되므로 %2B 로 나가야 한다
