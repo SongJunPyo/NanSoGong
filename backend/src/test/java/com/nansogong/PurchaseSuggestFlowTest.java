@@ -537,10 +537,14 @@ class PurchaseSuggestFlowTest {
         user(post(orders + "/suggestions/" + v2 + "/alternative-jobs")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("이미 대안이 있는 추천이에요"));
 
-        // 수량을 고쳐 주 거래처 줄이 가장 비싸져도 주 거래처 줄이 맨 앞이다
+        // 수량을 고쳐 주 거래처 줄이 가장 비싸져도 주 거래처 줄이 맨 앞이다.
+        // 대안 개수 · 가장 싼 대안은 그대로라 AI 요약도 그대로 (주 거래처 줄은 대안이 아니어서 비교에서 뺀다)
+        String summary = "요청하신 대로 대신 살 다른 상품 2개를 찾았어요. 대안 중 가장 싼 곳: 새벽곳간 (배송비 포함)";
+        jdbc.update("UPDATE suggestion SET summary = ? WHERE suggestion_id = ?", summary, v2);
         String edited = user(post(orders + "/suggestions/" + v2 + "/edits").contentType(MediaType.APPLICATION_JSON).content("""
                 {"candidates": [{"candidateId": "C1", "qty": 12}, {"candidateId": "C2", "qty": 10}, {"candidateId": "C3", "qty": 10}],
-                 "reason": "STOCK_SITUATION"}""")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+                 "reason": "STOCK_SITUATION"}""")).andExpect(status().isCreated()).andExpect(jsonPath("$.summary").value(summary))
+                .andReturn().getResponse().getContentAsString();
         long v3 = JsonPath.<Number>read(edited, "$.suggestionId").longValue();
         user(get("/api/stores/" + storeId + "/agent/suggestions/" + v3)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.candidates[0].productRef").value("P-1002"))
@@ -554,6 +558,47 @@ class PurchaseSuggestFlowTest {
         user(get(orders + "/queues")).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].orderMethod").value("BROWSER"))
                 .andExpect(jsonPath("$[0].lines[0].productRef").value("P-3001"));
+    }
+
+    @Test
+    void AI_대안_요약은_수정으로_대안_개수나_가장_싼_대안이_바뀌면_비운다() throws Exception {
+        mallAlternatives();
+        MALL.on("/shop/v1/products/P-1002", 200, """
+                {"productId":"P-1002","name":"우유 1L x 10개","sellerName":"가나다 유업","options":[{"optionId":"OPT-DEFAULT","optionName":"기본"}],
+                 "packQty":10000,"packUnit":"ml","price":26000,"shippingFee":0,"expectedDeliveryDate":null,"inStock":false}""");
+        long job = startFor(milkId);
+        lookup(job, "P-1002");
+        String mainAt = finishedAt(lookup(job, "P-3001"));
+        String mallAt = finishedAt(lookupAt(job, null, "saebyeok", "B-3101"));
+        String partner = candidate(null, "\"saebyeok\"", "B-3101", "냉장 우유 1L x 10개 (새벽)", "OPT-B", "새벽곳간", 10, "10000", 25000, 3000,
+                TODAY.plusDays(1), mallAt, "OUT_OF_STOCK", "250000", "253000");
+        String sameMall = candidate(coupangId, null, "P-3001", "냉장 우유 1L x 10개", "OPT-A", "마바사 유업", 10, "10000", 27000, 0,
+                TODAY.plusDays(2), mainAt, "OUT_OF_STOCK", "270000", "270000");
+        long v1 = savedId(save(job, payload("OUT_OF_STOCK", "P-1002", partner, sameMall)));
+        finish(job);
+        String summary = "지정 상품이 품절이라 대안 2개를 찾았어요. 추천: 새벽곳간 (배송비 포함 가장 쌈)";
+        jdbc.update("UPDATE suggestion SET summary = ? WHERE suggestion_id = ?", summary, v1);
+
+        // 가장 싼 대안(C1 새벽곳간)과 개수가 그대로면 요약도 그대로
+        long v2 = editedId(editQty(v1, "{\"candidateId\": \"C1\", \"qty\": 10}, {\"candidateId\": \"C2\", \"qty\": 11}")
+                .andExpect(jsonPath("$.payload.candidates[0].mallKey").value("saebyeok"))
+                .andExpect(jsonPath("$.summary").value(summary)));
+        // 수량을 늘려 C1 이 더 비싸지면 가장 싼 대안이 바뀌어 비운다
+        long v3 = editedId(editQty(v2, "{\"candidateId\": \"C1\", \"qty\": 20}, {\"candidateId\": \"C2\", \"qty\": 11}")
+                .andExpect(jsonPath("$.payload.candidates[0].productRef").value("P-3001"))
+                .andExpect(jsonPath("$.summary").isEmpty()));
+        // 대안을 빼 개수가 바뀌어도 비운다
+        jdbc.update("UPDATE suggestion SET summary = ? WHERE suggestion_id = ?", summary, v3);
+        editQty(v3, "{\"candidateId\": \"C2\", \"qty\": 11}").andExpect(jsonPath("$.summary").isEmpty());
+    }
+
+    private ResultActions editQty(long suggestionId, String lines) throws Exception {
+        return user(post("/api/stores/" + storeId + "/purchase-orders/suggestions/" + suggestionId + "/edits").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"candidates\": [" + lines + "], \"reason\": \"STOCK_SITUATION\"}")).andExpect(status().isCreated());
+    }
+
+    private static long editedId(ResultActions edited) throws Exception {
+        return JsonPath.<Number>read(edited.andReturn().getResponse().getContentAsString(), "$.suggestionId").longValue();
     }
 
     @Test
