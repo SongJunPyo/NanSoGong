@@ -59,7 +59,7 @@ const routePaths = [
   '/', '/suggestions', '/onboarding/connect', '/onboarding/connect/auth',
   '/promotions', '/promotions/:id', '/promotions/:id/edit', '/promotions/coupons/:id',
   '/inventory', '/inventory/items/:id/edit', '/inventory/items/:id', '/inventory/adjust', '/inventory/adjust/discard',
-  '/orders/recommendation', '/orders/recommendation/:suggestionId', '/orders/recommendation/jobs/:jobId', '/orders/recommendation/batch',
+  '/orders/recommendation', '/orders/recommendation/:suggestionId', '/orders/recommendation/jobs/:jobId', '/orders/recommendation/batch', '/orders/recommendation/batch/:suggestionId',
   '/orders/queue', '/orders/checkout', '/orders', '/orders/:id', '/orders/:id/direct', '/receiving', '/corrections/new',
   '/menu', '/menu/:id/edit', '/sales', '/sales/weekly-analysis', '/sales/costs', '/sales/costs/:expenseId/edit',
   '/finance', '/benefits', '/benefits/performance', '/settings', '/settings/integrations', '/settings/integrations/malls',
@@ -87,6 +87,7 @@ test('주소의 고정 칸을 매개변수 화면으로 오인하지 않는다',
   assert.equal(parentPath('/orders/recommendation/jobs/12', routePaths), '/orders/recommendation')
   assert.equal(parentPath('/orders/recommendation/12', routePaths), '/orders/recommendation')
   assert.equal(parentPath('/orders/recommendation/batch', routePaths), '/orders/recommendation')
+  assert.equal(parentPath('/orders/recommendation/batch/12', routePaths), '/orders/recommendation/batch')
 })
 
 test('같은 화면의 두 주소는 하단 탭 주소로, 주소로 알 수 없는 화면은 정한 위 화면으로 간다', () => {

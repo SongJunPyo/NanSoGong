@@ -9,7 +9,8 @@ import { won } from '@/lib/format'
 import { useInventoryItemsById } from '@/features/inventory/queries'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import {
-  arrivalText, batchClosedText, batchItemName, batchPlan, batchRow, candidateView, jobFailText, jobView, manualLines, parseBatch,
+  BATCH_PATH, arrivalText, batchChecked, batchClosedText, batchItemName, batchPlan, batchRow, candidateView, jobFailText, jobView, manualLines, parseBatch,
+  pickedCandidate, readBatchPicks,
 } from '@/features/purchase/suggestionModel'
 import {
   useCandidateNames, useCreateCheckout, useDecideSuggestion, useOpenPurchaseSuggestions, useOrderQueues, usePurchaseSuggestionsById, useSuggestionJobs,
@@ -20,8 +21,9 @@ const MALL_SETTINGS = '/settings/integrations/malls'
 /**
  * 24-6 한 번에 주문하기 — 재고 관리 [AI 발주 추천]에서 품목 여러 개로 [주문하기]를 누른 뒤의 묶음 검토
  *   ?items=품목:j작업,품목:s제안 (batchPath). 이번에 고른 품목만 보여 준다 (발주 제안 목록의 다른 제안은 섞지 않는다)
- *   품목마다 추천 후보(첫 후보)를 보여 주고 체크한다. 후보 바꾸기 · 수량 고치기는 [자세히](24-1)에서 한다
- *     상세에서 [묶어서 주문하기]로 승인하면 이 화면으로 돌아오고, 그 품목은 같은 쇼핑몰 주문서에 함께 담긴다
+ *   품목마다 고른 후보(없으면 추천 = 첫 후보)를 보여 주고 체크한다. 보류한 제안은 처음에 체크하지 않는다 (batchChecked)
+ *   [자세히] → 품목 손보기(24-7): 후보 고르기 · 수량 고치기 · 보류 · 반려만. 승인은 이 화면에서만 한다
+ *     고른 후보는 sessionStorage 에 두고(readBatchPicks) 돌아와 이 화면이 새로 그려질 때 읽는다
  *   AI 가 아직 찾는 품목이 있으면 버튼을 막는다 (다 찾은 뒤 한 번에)
  *   [N개 승인하고 주문서 만들기]: 체크한 제안을 차례로 승인 → 쇼핑몰마다 주문서 하나씩 만들기 (서버 API 그대로)
  *     승인하지 못한 품목은 이유와 함께 이 화면에 남기고, 승인한 품목은 그대로 주문서로 보낸다
@@ -55,7 +57,9 @@ function Batch({ entries }) {
   const queues = useOrderQueues()
   const decide = useDecideSuggestion()
   const createCheckout = useCreateCheckout()
-  const [unchecked, setUnchecked] = useState(() => new Set()) // 체크를 푼 품목 번호
+  const [toggled, setToggled] = useState(() => new Map())     // 사장님이 체크를 바꾼 품목 번호 → 체크 여부 (없으면 보류만 빼고 체크)
+  // 품목 손보기(24-7)에서 고른 후보. 그 화면에서 돌아오면 이 화면이 새로 그려지며 다시 읽는다
+  const [picks] = useState(() => readBatchPicks(typeof window === 'undefined' ? null : window.sessionStorage))
   const [errors, setErrors] = useState({})                    // 승인하지 못한 품목 번호 → 서버 메시지
   const [running, setRunning] = useState(false)
   const [manual, setManual] = useState(null)                  // 단골 가게 승인 뒤 { step, order, supplierName, contact }
@@ -73,18 +77,12 @@ function Batch({ entries }) {
   })
 
   const searching = rows.filter((row) => row.state === 'searching').length
-  const chosen = rows.filter((row) => row.state === 'ready' && !unchecked.has(row.entry.itemId) && row.suggestion.payload?.candidates?.length)
-  const plan = batchPlan(chosen.map((row) => row.suggestion), names, queues.data)
+  const chosen = rows.filter((row) => row.state === 'ready' && batchChecked(row, toggled) && row.suggestion.payload?.candidates?.length)
+  const plan = batchPlan(chosen.map((row) => row.suggestion), names, queues.data, picks)
   const malls = plan.groups.filter((group) => !group.manual)
   const onlyManual = plan.groups.length > 0 && malls.length === 0
 
-  const toggle = (itemId) =>
-    setUnchecked((prev) => {
-      const next = new Set(prev)
-      if (next.has(itemId)) next.delete(itemId)
-      else next.add(itemId)
-      return next
-    })
+  const toggle = (row) => setToggled((prev) => new Map(prev).set(row.entry.itemId, !batchChecked(row, prev)))
 
   const orderAll = async () => {
     setRunning(true)
@@ -93,7 +91,7 @@ function Batch({ entries }) {
     const failed = {}
     for (const row of chosen) {
       try {
-        const candidateId = row.suggestion.payload.candidates[0].candidateId
+        const candidateId = pickedCandidate(row.suggestion, picks).candidateId
         approved.push(await decide.mutateAsync({ suggestionId: row.suggestion.suggestionId, decision: 'APPROVED', candidateId }))
       } catch (error) {
         failed[row.entry.itemId] = error.message
@@ -157,14 +155,14 @@ function Batch({ entries }) {
   return (
     <>
       <div className="flex flex-col gap-1">
-        <P tone="ink">이번에 고른 {entries.length}개 품목이에요. 추천 후보로 한 번에 승인하고 주문서까지 만들어요.</P>
-        <P small>후보를 바꾸거나 수량을 고치려면 [자세히]를 눌러 주세요.</P>
+        <P tone="ink">이번에 고른 {entries.length}개 품목이에요. 한 번에 승인하고 주문서까지 만들어요.</P>
+        <P small>살 곳을 바꾸거나 수량을 고치려면 [자세히]를 눌러 주세요. 보류 · 반려도 거기서 해요.</P>
       </div>
 
       <ul className="flex flex-col gap-3" aria-label="이번에 고른 품목">
         {rows.map((row) => (
           <li key={row.entry.itemId}>
-            <BatchRow row={row} names={names} checked={!unchecked.has(row.entry.itemId)} error={errors[row.entry.itemId]} disabled={running} onToggle={() => toggle(row.entry.itemId)} />
+            <BatchRow row={row} names={names} picks={picks} checked={row.state === 'ready' && batchChecked(row, toggled)} error={errors[row.entry.itemId]} disabled={running} onToggle={() => toggle(row)} />
           </li>
         ))}
       </ul>
@@ -212,8 +210,8 @@ function Batch({ entries }) {
   )
 }
 
-/** 품목 한 줄: 준비됨(체크 + 추천 후보 + [자세히]) · 찾는 중 · 찾지 못함 · 이미 끝남 */
-function BatchRow({ row, names, checked, error, disabled, onToggle }) {
+/** 품목 한 줄: 준비됨(체크 + 고른 후보 + [자세히]) · 찾는 중 · 찾지 못함 · 이미 끝남 */
+function BatchRow({ row, names, picks, checked, error, disabled, onToggle }) {
   if (row.state !== 'ready') {
     const text = row.state === 'searching' ? '살 곳을 찾고 있어요' : row.state === 'failed' ? jobFailText(row.errorCode).title : batchClosedText(row.status)
     return (
@@ -226,20 +224,22 @@ function BatchRow({ row, names, checked, error, disabled, onToggle }) {
       </section>
     )
   }
-  const candidate = row.suggestion.payload?.candidates?.[0]
+  const candidate = pickedCandidate(row.suggestion, picks)
   const view = candidate ? candidateView(candidate, names) : null
+  const recommended = candidate?.candidateId === row.suggestion.payload?.candidates?.[0]?.candidateId
   return (
     <section aria-label={row.name} className={`flex flex-col gap-2 rounded-input p-4 ${checked ? 'bg-woori-tint/60 ring-1 ring-woori-blue/40' : 'bg-surface-muted'}`}>
       <div className="flex items-center gap-2.5">
         <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
           <input type="checkbox" checked={checked} disabled={disabled || !view} onChange={onToggle} aria-label={`${row.name} 주문하기`} className="size-5 shrink-0 accent-woori-deep" />
           <span className="truncate text-body font-bold text-ink">{row.name}</span>
+          {view && !recommended && <Pill tone="blue">고른 후보</Pill>}
           {view?.altReason && <Pill tone="gray">대안</Pill>}
           {row.suggestion.status === 'ON_HOLD' && <Pill tone="amber">보류 중</Pill>}
         </label>
         <Link
-          to={`/orders/recommendation/${row.suggestion.suggestionId}`}
-          state={{ fromList: true, fromBatch: true }}
+          to={`${BATCH_PATH}/${row.suggestion.suggestionId}`}
+          state={{ fromBatch: true }}
           className="shrink-0 rounded-md px-2 py-1 text-caption font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"
         >
           자세히 ›

@@ -308,19 +308,57 @@ export function batchClosedText(status) {
   return '이미 끝난 제안이에요'
 }
 
+// 품목 손보기(24-7)에서 고른 후보: 서버에 저장하는 결정이 아니라 브라우저 탭(sessionStorage)에 제안 번호별로 둔다
+export const BATCH_PICKS_KEY = 'nansogong:purchase-batch-picks'
+
+/** 고른 후보 표 { 제안 번호: 후보 번호 }. 없거나 깨졌으면 빈 표 */
+export function readBatchPicks(storage) {
+  try {
+    const picks = JSON.parse(storage?.getItem(BATCH_PICKS_KEY) ?? '{}')
+    return picks && typeof picks === 'object' && !Array.isArray(picks) ? picks : {}
+  } catch {
+    return {}
+  }
+}
+
+/** 고른 후보를 남긴다. 저장소를 못 쓰면(개인 정보 보호 모드 등) 추천 후보로 승인된다 */
+export function saveBatchPick(storage, suggestionId, candidateId) {
+  const picks = { ...readBatchPicks(storage), [String(suggestionId)]: candidateId }
+  try {
+    storage?.setItem(BATCH_PICKS_KEY, JSON.stringify(picks))
+  } catch {
+    // 남기지 못해도 화면은 그대로 쓴다
+  }
+  return picks
+}
+
+/** 묶음에서 승인할 후보: 고른 후보가 그 제안에 있으면 그것, 아니면 추천(첫) 후보. 수량을 고쳐 새 버전이 되면 번호가 바뀔 수 있다 */
+export function pickedCandidate(suggestion, picks = {}) {
+  const candidates = suggestion?.payload?.candidates ?? []
+  const picked = picks[String(suggestion?.suggestionId)]
+  return candidates.find((candidate) => candidate.candidateId === picked) ?? candidates[0] ?? null
+}
+
+/** 묶음 품목의 체크: 사장님이 누른 값이 있으면 그것, 없으면 보류한 제안만 빼고 체크 */
+export function batchChecked(row, toggled) {
+  const itemId = row.entry.itemId
+  if (toggled.has(itemId)) return toggled.get(itemId)
+  return row.suggestion?.status !== 'ON_HOLD'
+}
+
 /**
- * 체크한 품목(추천 후보 = 첫 후보)을 주문서 단위로 묶어 미리 보여 줄 것
+ * 체크한 품목(고른 후보, 없으면 추천 후보)을 주문서 단위로 묶어 미리 보여 줄 것
  *   주문서는 쇼핑몰마다 하나: 등록한 거래처는 supplierId, 새 쇼핑몰 후보는 mallKey 로 나눈다
  * @returns {{ groups: [{ key, place, manual, items: string[], companions: string[] }], total, unpriced }}
  *   total: 후보 총액 합 (배송비는 후보마다 따로 산 값이라 실제는 같거나 적다) · unpriced: 금액을 모르는 품목 수
  */
-export function batchPlan(suggestions, names = {}, queues = []) {
+export function batchPlan(suggestions, names = {}, queues = [], picks = {}) {
   const groups = new Map()
   const itemIds = suggestions.map((row) => Number(row.payload?.itemId))
   let total = 0
   let unpriced = 0
   for (const suggestion of suggestions) {
-    const candidate = suggestion.payload?.candidates?.[0]
+    const candidate = pickedCandidate(suggestion, picks)
     if (!candidate) continue
     const view = candidateView(candidate, names)
     const amount = view.total

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALT_REASON_TEXT, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, queuedCompanions, canReceive, batchPath, parseBatch, batchRow, batchPlan, batchItemName, batchClosedText, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
+  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, queuedCompanions, canReceive, batchPath, parseBatch, batchRow, batchPlan, batchItemName, batchClosedText, readBatchPicks, saveBatchPick, pickedCandidate, batchChecked, BATCH_PICKS_KEY, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -371,4 +371,42 @@ test('묶음 미리보기: 쇼핑몰마다 주문서 하나, 합계, 묶음 밖�
   ])
   assert.deepEqual(batchPlan([], names, queues), { groups: [], total: 0, unpriced: 0 })
   assert.equal(batchItemName({ title: '우유 발주', payload: { candidates: [C2] } }), '우유')
+})
+
+test('품목 손보기에서 고른 후보: 탭 저장소에 제안 번호별로 남기고, 없으면 추천 후보', () => {
+  const store = new Map()
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
+  assert.deepEqual(readBatchPicks(storage), {})
+  saveBatchPick(storage, 9, 'C2')
+  saveBatchPick(storage, 10, 'C1')
+  assert.deepEqual(readBatchPicks(storage), { 9: 'C2', 10: 'C1' })
+  const suggestion = { suggestionId: 9, payload: { candidates: [C1, C2] } }
+  assert.equal(pickedCandidate(suggestion, readBatchPicks(storage)).candidateId, 'C2')
+  assert.equal(pickedCandidate({ ...suggestion, suggestionId: 11 }, readBatchPicks(storage)).candidateId, 'C1') // 고른 적 없음 → 추천
+  assert.equal(pickedCandidate({ suggestionId: 9, payload: { candidates: [C1] } }, { 9: 'C2' }).candidateId, 'C1') // 새 버전에 없는 후보 → 추천
+  assert.equal(pickedCandidate({ suggestionId: 9, payload: { candidates: [] } }, {}), null)
+  // 깨진 값 · 저장소 없음 · 쓰기 실패에도 멈추지 않는다
+  store.set(BATCH_PICKS_KEY, '[1]')
+  assert.deepEqual(readBatchPicks(storage), {})
+  store.set(BATCH_PICKS_KEY, '{oops')
+  assert.deepEqual(readBatchPicks(storage), {})
+  assert.deepEqual(readBatchPicks(null), {})
+  assert.deepEqual(saveBatchPick({ getItem: () => null, setItem: () => { throw new Error('full') } }, 1, 'C1'), { 1: 'C1' })
+})
+
+test('묶음 체크: 보류한 제안은 처음에 빼고, 사장님이 누른 값이 우선', () => {
+  const row = (itemId, status) => ({ entry: { itemId }, suggestion: { status } })
+  assert.equal(batchChecked(row(1, 'PENDING'), new Map()), true)
+  assert.equal(batchChecked(row(1, 'ON_HOLD'), new Map()), false)
+  assert.equal(batchChecked(row(1, 'ON_HOLD'), new Map([[1, true]])), true)
+  assert.equal(batchChecked(row(1, 'PENDING'), new Map([[1, false]])), false)
+})
+
+test('묶음 미리보기는 고른 후보로 쇼핑몰 · 금액을 정한다', () => {
+  const names = { suppliers: [{ id: 3, name: '새벽곳간' }], malls: [{ mallKey: 'saebyeok', mallName: '새벽곳간몰' }] }
+  const suggestion = { suggestionId: 9, title: '원두 발주', payload: { itemId: 1, candidates: [{ ...C1, totalAmount: '241000' }, { ...C2, totalAmount: '247500' }] } }
+  assert.deepEqual(batchPlan([suggestion], names, [], {}).groups.map((g) => g.place), ['새벽곳간몰'])
+  const picked = batchPlan([suggestion], names, [], { 9: 'C2' })
+  assert.deepEqual(picked.groups.map((g) => g.place), ['새벽곳간'])
+  assert.equal(picked.total, 247500)
 })

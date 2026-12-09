@@ -1,21 +1,20 @@
 import { useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
-import { Button, ButtonRow, Card, Divider, H1, KV, P, Pill } from '@/components/common/ui'
+import { Button, ButtonRow, Card, H1, P, Pill } from '@/components/common/ui'
 import { ButtonLoading } from '@/components/ui/loading'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Sheet, SheetRadioList } from '@/components/ui/sheet'
-import { QuantityInput } from '@/components/ui/quantity-input'
-import { InlineError } from '@/components/ui/inline-error'
 import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { eulReul } from '@/features/purchase/channels'
 import {
-  EDIT_REASONS, REJECT_REASONS, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, editLines, manualApproveText, manualLines, queuedCompanions,
+  REJECT_REASONS, autoAlternativeNotice, canSearchAlternatives, candidateView, manualApproveText, manualLines, queuedCompanions,
 } from '@/features/purchase/suggestionModel'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
+import { CandidateCard, EditSheet } from '@/features/purchase/components/SuggestionCandidates'
 import {
-  useCandidateNames, useCreateCheckout, useDecideSuggestion, useEditSuggestion, useOrderQueues, usePurchaseSuggestion, useRegenerateSuggestion, useSearchAlternatives,
+  useCandidateNames, useCreateCheckout, useDecideSuggestion, useOrderQueues, usePurchaseSuggestion, useRegenerateSuggestion, useSearchAlternatives,
 } from '@/features/purchase/suggestionQueries'
 import { SUGGESTION_LIST, useBackToList } from '@/features/purchase/useBackToList'
 import { useInventoryItem } from '@/features/inventory/queries'
@@ -39,7 +38,7 @@ const CLOSED_TEXT = {
  *     [바로 주문하기] → 승인 뒤 그 쇼핑몰 주문 대기로 바로 [주문서 만들기](#408) → 결제 화면(24-4). 먼저 담아 둔 품목도 같은 주문서로 같이 나간다
  *       주문서 만들기가 실패해도 승인은 남는다 (품목은 주문 대기에): 쇼핑몰 연결 필요면 연결 화면, 그 밖은 주문 대기(24-3)로
  *     [묶어서 주문하기] → 승인만 하고 주문 대기(24-3)로. 다 모은 뒤 거기서 [주문서 만들기]
- *       한 번에 주문하기(24-6)의 [자세히]로 왔으면(state.fromBatch) 그 화면으로 돌아간다
+ *   한 번에 주문하기(24-6)의 [자세히]는 이 화면이 아니라 품목 손보기(24-7)로 간다 (승인 버튼 없이 고르기 · 수량 · 보류 · 반려)
  *   단골 가게 줄(#423, 상품 코드 없음): AI 없이 필요량으로 만든 제안. 금액을 모르면 수량만 보여 준다.
  *   [대안 추천 받기] (주 거래처 추천 = 단골 가게 줄 · 지정 상품에서만) → 대안 탐색 작업(24-2, ?alt=)
  *     → 찾으면 주 거래처 줄(첫 줄) + 대안 최대 2개(주 거래처 쇼핑몰의 다른 상품 · 제휴 쇼핑몰)의 새 버전으로 바뀐다
@@ -70,7 +69,6 @@ export default function SuggestionDetailPage() {
 function Detail({ suggestion }) {
   const navigate = useNavigate()
   const location = useLocation()
-  const fromBatch = Boolean(location.state?.fromBatch) // 한 번에 주문하기(24-6)의 [자세히]로 왔는지
   const list = useBackToList()
   // 승인하면 이 제안은 끝나므로, 다음 화면을 이 화면 자리에 넣어 뒤로 가기로 끝난 제안에 돌아오지 않게 한다
   const leave = (to) => navigate(to, { replace: true, state: list.state })
@@ -122,12 +120,6 @@ function Detail({ suggestion }) {
       const browser = order?.orderMethod === 'BROWSER'
       if (mode === 'now' && browser) {
         orderNow(order.id)
-        return
-      }
-      if (fromBatch && browser) {
-        // 한 번에 주문하기(24-6)에서 왔으면 그 화면으로 돌아간다. 담은 품목은 같은 쇼핑몰 주문서에 함께 담긴다
-        toast(`${chosen.place} 주문 대기에 담았어요. 한 번에 주문할 때 함께 주문돼요`, { tone: 'success' })
-        navigate(-1)
         return
       }
       if (result.supplierCreated) toast(`${eulReul(chosen.place)} 거래처로 추가했어요. 주문서를 만들려면 쇼핑몰 연결이 필요해요`, { tone: 'info' })
@@ -266,7 +258,15 @@ function Detail({ suggestion }) {
         </>
       )}
 
-      {editing && <EditSheet suggestion={suggestion} views={views} purchaseUnit={purchaseUnit} onClose={() => setEditing(false)} />}
+      {editing && (
+        <EditSheet
+          suggestion={suggestion}
+          views={views}
+          purchaseUnit={purchaseUnit}
+          onClose={() => setEditing(false)}
+          onSaved={(next) => navigate(`/orders/recommendation/${next.suggestionId}`, { replace: true, state: location.state })}
+        />
+      )}
 
       {manual && (
         <>
@@ -311,133 +311,5 @@ function Detail({ suggestion }) {
         <SheetRadioList name="reject-reason" options={REJECT_REASONS} value={rejectReason} onChange={setRejectReason} />
       </Sheet>
     </>
-  )
-}
-
-/** 후보 하나 — 누르면 고른다 (라디오) */
-function CandidateCard({ view, purchaseUnit, recommended, selected, disabled, onSelect }) {
-  return (
-    <label
-      className={`flex cursor-pointer flex-col gap-2 rounded-card border p-4 transition-colors ${
-        selected ? 'border-woori-deep bg-woori-tint/40 ring-1 ring-woori-deep' : 'border-line bg-white'
-      } ${disabled ? 'cursor-default opacity-80' : ''}`}
-    >
-      <input type="radio" name="candidate" value={view.id} checked={selected} disabled={disabled} onChange={onSelect} className="sr-only" />
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-label font-bold text-ink">{view.place}</span>
-        {recommended && <Pill tone="blue">추천</Pill>}
-        {view.altReason ? <Pill tone="gray">대안</Pill> : <Pill tone="gray">{view.manual ? '단골 가게' : '주 거래처'}</Pill>}
-        {view.partner && <Pill tone="gray">새 쇼핑몰</Pill>}
-      </div>
-      <p className="text-body text-ink">{view.productName}</p>
-      {view.sellerName && <p className="text-caption text-ink-sub">판매자 {view.sellerName}</p>}
-      {view.altReason && <p className="rounded-input bg-warning-bg px-3 py-2 text-caption text-warning">{view.altReason}</p>}
-      <Divider />
-      {view.manual ? (
-        <>
-          <KV label="수량" value={`${view.qty.toLocaleString('ko-KR')}${purchaseUnit}`} />
-          <KV label="예상 단가" value={view.unitPrice === null ? '산 적 없음 · 주문 뒤 입력' : `${won(view.unitPrice)}원 (지난 주문 기준)`} />
-          {view.total !== null && (
-            <div className="flex items-baseline justify-between">
-              <span className="text-label font-bold text-ink">예상 금액</span>
-              <span className="num text-h2 font-bold text-woori-deep">{won(view.total)}원</span>
-            </div>
-          )}
-          <p className="text-caption text-ink-sub">단골 가게라 승인하면 전화 · 문자로 주문하고 실제 금액을 입력해요</p>
-        </>
-      ) : (
-        <>
-          <KV label="단가" value={view.unitPrice === null ? '—' : `${won(view.unitPrice)}원 × ${view.qty.toLocaleString('ko-KR')}개`} />
-          <KV label="배송비" value={`${won(view.shippingFee)}원`} />
-          <div className="flex items-baseline justify-between">
-            <span className="text-label font-bold text-ink">총액</span>
-            <span className="num text-h2 font-bold text-woori-deep">{view.total === null ? '—' : `${won(view.total)}원`}</span>
-          </div>
-        </>
-      )}
-      <p className="text-caption text-ink-sub">{arrivalText(view.expectedArrival)}</p>
-    </label>
-  )
-}
-
-/** 수량 고치기 — 후보마다 수량 + 이유 (OTHER 면 설명 필수). 저장하면 새 버전으로 옮긴다 */
-function EditSheet({ suggestion, views, purchaseUnit, onClose }) {
-  const navigate = useNavigate()
-  const location = useLocation()
-  const edit = useEditSuggestion()
-  const [qty, setQty] = useState({})
-  const [reason, setReason] = useState('')
-  const [reasonText, setReasonText] = useState('')
-  const candidates = suggestion.payload?.candidates ?? []
-
-  let lines = null
-  let error = ''
-  try {
-    lines = editLines(candidates, qty)
-  } catch (e) {
-    error = e.message
-  }
-  const needText = reason === 'OTHER' && !reasonText.trim()
-  const canSave = Boolean(lines) && !error && reason && !needText
-
-  const save = () =>
-    edit.mutate(
-      { suggestionId: suggestion.suggestionId, candidates: lines, reason, reasonText: reason === 'OTHER' ? reasonText.trim() : null },
-      {
-        onSuccess: (next) => {
-          toast('수량을 고쳤어요. 금액을 다시 계산했어요', { tone: 'success' })
-          onClose()
-          navigate(`/orders/recommendation/${next.suggestionId}`, { replace: true, state: location.state })
-        },
-        onError: (e) => toast(e.message, { tone: 'error' }),
-      },
-    )
-
-  return (
-    <Sheet
-      open
-      onOpenChange={(open) => !open && onClose()}
-      title="수량 고치기"
-      description="금액은 고친 수량으로 다시 계산해요."
-      footer={
-        <>
-          <Button variant="outline" onClick={onClose}>
-            취소
-          </Button>
-          <ButtonLoading loading={edit.isPending} loadingText="고치고 있어요" disabled={!canSave} onClick={save}>
-            저장
-          </ButtonLoading>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        {views.map((view) => {
-          const id = `edit-qty-${view.id}`
-          return (
-            <div key={view.id} className="flex items-center gap-3">
-              <label htmlFor={id} className="min-w-0 flex-1 text-label text-ink">
-                <span className="block font-bold">{view.place}</span>
-                <span className="block truncate text-caption text-ink-sub">{view.productName}</span>
-              </label>
-              <QuantityInput id={id} value={qty[view.id] ?? view.qty} onChange={(value) => setQty((prev) => ({ ...prev, [view.id]: value }))} min={1} unit={view.manual ? purchaseUnit : '개'} invalid={Boolean(error)} errorId="edit-qty-error" />
-            </div>
-          )
-        })}
-        <InlineError id="edit-qty-error">{error}</InlineError>
-        <p className="text-label font-bold text-ink">고친 이유</p>
-        <SheetRadioList name="edit-reason" options={EDIT_REASONS} value={reason} onChange={setReason} />
-        {reason === 'OTHER' && (
-          <label className="flex flex-col gap-2">
-            <span className="text-caption text-ink-sub">이유를 적어 주세요</span>
-            <input
-              value={reasonText}
-              onChange={(e) => setReasonText(e.target.value)}
-              maxLength={400}
-              className="h-11 w-full rounded-input bg-surface-muted px-3 text-label text-ink outline-none focus:ring-2 focus:ring-woori-blue"
-            />
-          </label>
-        )}
-      </div>
-    </Sheet>
   )
 }
