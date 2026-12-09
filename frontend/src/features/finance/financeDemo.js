@@ -26,20 +26,20 @@ const expenseName = (row) => {
 
 /**
  * 자금 계획 응답(POST …/sales/funds-plan)을 화면 일정으로 바꾼다.
- * 정산 예정은 오늘 이후만, 비용은 결제일(없으면 서버가 준 발생일)이 있는 것만 넣는다. 날짜가 없는 비용은 날짜를 만들지 않고 수만 센다.
- * 0원 일정은 합계에 영향이 없어 넣지 않는다.
+ * 정산 예정은 오늘 이후만, 비용은 사장님이 정한 결제일(paymentDate)이 있는 것만 넣는다. suggestedDate는 제안일이라 결제일로 쓰지 않는다 (domain.md 매장 자금 계획 3).
+ * 결제일 미정 건수와 지난 미입금 정산(overdue)은 서버 값을 그대로 쓴다. 0원 일정은 합계에 영향이 없어 넣지 않는다.
  */
 export function financePlanEntries(plan, today) {
   const settlements = plan.settlements.entries.filter((row) => row.date >= today && won(row.amount) > 0).map((row) => ({
     id: `settlement-${row.date}-${row.channel}`, date: row.date, name: (row.channel.endsWith('정산') ? row.channel : `${row.channel} 정산`).slice(0, 40),
     amount: won(row.amount), direction: 'IN', source: 'SETTLEMENT', accountId: SETTLEMENT_ACCOUNT,
   }))
-  const dated = plan.expenses.filter((row) => row.paymentDate ?? row.suggestedDate)
-  const expenses = dated.filter((row) => won(row.amount) > 0).map((row, index) => ({
-    id: `expense-${row.expenseId ?? `planned-${index}`}`, date: row.paymentDate ?? row.suggestedDate, name: expenseName(row),
+  const expenses = plan.expenses.filter((row) => row.paymentDate && won(row.amount) > 0).map((row, index) => ({
+    id: `expense-${row.expenseId ?? `planned-${index}`}`, date: row.paymentDate, name: expenseName(row),
     amount: won(row.amount), direction: 'OUT', source: 'EXPENSE', accountId: EXPENSE_ACCOUNT,
   }))
-  return { entries: [...settlements, ...expenses], undated: plan.expenses.length - dated.length }
+  const { overdueCount, overdueAmount } = plan.settlements
+  return { entries: [...settlements, ...expenses], undated: plan.undatedExpenses, overdue: { count: overdueCount, amount: won(overdueAmount) } }
 }
 
 /** 서버 일정에 직접 추가 · 수정한 일정을 덮어쓰고 선택한 계좌의 일정만 남긴다. 원본 배열은 바꾸지 않는다 */

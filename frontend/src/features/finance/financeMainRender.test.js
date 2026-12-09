@@ -37,7 +37,8 @@ function render(plan) {
 
 const plan = {
   through: '2027-01-05',
-  settlements: { entries: [{ date: '2026-12-08', channel: '신한', amount: 120000, count: 3 }, { date: '2026-12-15', channel: '카드 정산', amount: 999000, count: 9 }] },
+  undatedExpenses: 1,
+  settlements: { overdueCount: 2, overdueAmount: 45000, entries: [{ date: '2026-12-08', channel: '신한', amount: 120000, count: 3 }, { date: '2026-12-15', channel: '카드 정산', amount: 999000, count: 9 }] },
   expenses: [
     { expenseId: 1, category: 'RENT', amount: 7000000, paymentDate: '2026-12-10', label: null, needsPaymentDate: false, suggestedDate: null },
     { expenseId: 3, category: 'FEE', amount: 33000, paymentDate: null, label: 'POS 월 이용료', needsPaymentDate: true, suggestedDate: null },
@@ -50,6 +51,7 @@ test('이번 주 입금 · 출금 예정은 응답의 이번 주 일정만 더�
   assert.ok(html.includes('120,000원'), '이번 주 입금 예정 (다음 주 15일 정산은 제외)')
   assert.ok(html.includes('7,000,000원'), '이번 주 출금 예정')
   assert.ok(html.includes('결제일이 정해지지 않은 비용 1건'))
+  assert.ok(html.includes('입금 예정일이 지난 정산 2건(45,000원)'))
   assert.ok(html.includes('예정 잔액이 부족해요'), '642만 + 12만 − 700만 < 0')
   assert.doesNotMatch(html, /저장된 자금 기록/)
 })

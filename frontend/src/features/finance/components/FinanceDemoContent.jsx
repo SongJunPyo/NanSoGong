@@ -123,6 +123,7 @@ export default function FinanceDemoContent({ today, calendarOnly = false }) {
       {[{ direction: 'IN', title: '이번 주 입금 예정', color: 'text-woori-blue', Icon: ArrowDownLeft }, { direction: 'OUT', title: '이번 주 출금 예정', color: 'text-danger', Icon: ArrowUpRight }].map(({ direction, title: label, color, Icon }) => <button key={direction} type="button" className={`${BOX} cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-woori-blue`} onClick={() => open({ kind: 'week', direction })}><span className="flex items-center justify-between gap-1 text-[11px] text-ink-sub">{label}<Icon size={14} className={color} aria-hidden="true" /></span><strong className={`num mt-2 block text-[19px] font-bold tracking-tight ${color}`}>{amountLabel(weekTotals[direction])}</strong></button>)}
     </div>
     {plan?.undated > 0 && <p className="-mt-2 text-[11px] text-ink-sub">결제일이 정해지지 않은 비용 {plan.undated}건은 출금 예정에서 빠졌어요.</p>}
+    {plan?.overdue.count > 0 && <p className="-mt-2 text-[11px] text-ink-sub">입금 예정일이 지난 정산 {plan.overdue.count}건({formatCashflowAmount(plan.overdue.amount)})은 입금일 확인 전이라 예상 잔액에 넣지 않았어요.</p>}
     </>}
     {calendarOnly && <section aria-labelledby="demo-funds-page-title" className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-white p-3">
       <FundsCalendar month={month} today={today} selected={selected} through={planQuery.data?.through} entries={entries} plan={planQuery} accountsSelected={accounts.length > 0}
