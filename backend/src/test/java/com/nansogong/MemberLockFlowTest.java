@@ -61,8 +61,8 @@ class MemberLockFlowTest {
         mvc.perform(get("/api/me/lock").header("Authorization", "Bearer " + access)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false)).andExpect(jsonPath("$.pinSet").value(false))
                 .andExpect(jsonPath("$.pinLocked").value(false))
-                .andExpect(jsonPath("$.screens[0]").value("SALES")).andExpect(jsonPath("$.screens[1]").value("SALES_ANALYSIS"));
-        settings(true, List.of("SALES")).andExpect(status().isConflict());
+                .andExpect(jsonPath("$.screens.length()").value(1)).andExpect(jsonPath("$.screens[0]").value("FINANCE"));
+        settings(true, List.of("FINANCE")).andExpect(status().isConflict());
         verify("000000").andExpect(status().isConflict());
         mvc.perform(post("/api/me/lock/devices").header("Authorization", "Bearer " + access)).andExpect(status().isConflict());
     }
@@ -70,10 +70,10 @@ class MemberLockFlowTest {
     @Test
     void savesSettingsPerMemberAfterSettingAPin() throws Exception {
         setPin(PASSWORD, PIN).andExpect(status().isOk()).andExpect(jsonPath("$.pinSet").value(true));
-        settings(true, List.of("COUPON", "SALES")).andExpect(status().isOk())
+        settings(true, List.of("COUPON", "INVENTORY")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(true))
                 .andExpect(jsonPath("$.screens.length()").value(2))
-                .andExpect(jsonPath("$.screens[0]").value("SALES")).andExpect(jsonPath("$.screens[1]").value("COUPON"));
+                .andExpect(jsonPath("$.screens[0]").value("INVENTORY")).andExpect(jsonPath("$.screens[1]").value("COUPON"));
         settings(true, List.of("UNKNOWN")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/me/lock").header("Authorization", "Bearer " + login("lockother")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false)).andExpect(jsonPath("$.pinSet").value(false));

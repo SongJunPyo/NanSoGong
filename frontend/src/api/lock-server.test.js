@@ -14,10 +14,10 @@ const recorder = (reply = {}) => {
 test('잠금 설정은 정해진 화면만 정해진 순서로 보낸다', async () => {
   const { api, calls } = recorder()
   await api.getLock()
-  await api.saveLockSettings({ enabled: 1, screens: ['COUPON', 'UNKNOWN', 'SALES'], memberId: 99 })
+  await api.saveLockSettings({ enabled: 1, screens: ['COUPON', 'UNKNOWN', 'INVENTORY'], memberId: 99 })
   assert.deepEqual(calls, [
     { path: '/me/lock', method: 'GET', body: undefined },
-    { path: '/me/lock/settings', method: 'PUT', body: { enabled: true, screens: ['SALES', 'COUPON'] } },
+    { path: '/me/lock/settings', method: 'PUT', body: { enabled: true, screens: ['INVENTORY', 'COUPON'] } },
   ])
 })
 
