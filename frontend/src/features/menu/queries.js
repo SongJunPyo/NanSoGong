@@ -95,6 +95,20 @@ export function useRecipeItems({ enabled = true } = {}) {
   })
 }
 
+/**
+ * 레시피 편집기 팝업에서 새로 등록한 품목을 레시피 품목 목록에 바로 넣고, 서버 목록도 다시 받는다.
+ * 목록은 60초 동안 다시 받지 않아서, 넣지 않으면 고른 새 품목이 '사용 중지된 품목'으로 보인다
+ */
+export function useAddRecipeItem() {
+  const scope = useMenuScope()
+  const queryClient = useQueryClient()
+  return (item) => {
+    const key = [...scope.root, 'recipe-items']
+    queryClient.setQueryData(key, (list) => (!list || list.some((entry) => entry.id === item.id) ? list : [...list, item]))
+    return queryClient.invalidateQueries({ queryKey: key })
+  }
+}
+
 /** 메뉴 후보의 최근 2주 일별 검색 관심도. 추천 생성과 독립적인 기존 읽기 API를 사용한다. */
 export function useMenuSearchTrends(keywords, { enabled = true } = {}) {
   const scope = useMenuScope()
