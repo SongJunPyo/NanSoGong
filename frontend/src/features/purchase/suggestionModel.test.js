@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALT_REASON_TEXT, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, checkoutStateText, editLines, isManualCandidate, jobFailText, jobView, manualApproveText, manualLines,
-  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, canReceive, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
+  manualResultBody, manualResultOverdue, manualResultTotal, manualSmsText, openSuggestionByItem, isListedOrder, orderView, queueSummary, queuedCompanions, canReceive, receivableLines, canCancel, canCloseLine, skipText, smsHref, startOutcome,
 } from './suggestionModel.js'
 
 const C1 = {
@@ -306,4 +306,21 @@ test('발주 취소: 직접 주문 · 보내기 전, 아무것도 안 왔고 끝
   assert.equal(canCancel({ ...manual, status: 'NEEDS_CHECK' }), false)
   assert.equal(canCancel({ ...manual, orderMethod: 'BROWSER' }), false) // 이미 보낸 쇼핑몰 주문: 서버 400
   assert.equal(canCancel({ ...manual, orderMethod: 'BROWSER', status: 'READY_TO_SEND' }), true)
+})
+
+test('바로 주문하기로 함께 주문되는 품목: 고른 후보 거래처의 쇼핑몰 주문 대기 품목', () => {
+  const queues = [
+    { supplierId: 3, orderMethod: 'BROWSER', lines: [{ itemName: '버터' }, { itemName: '우유' }, { itemName: '우유' }] },
+    { supplierId: 7, orderMethod: 'MANUAL', lines: [{ itemName: '두부' }] },
+  ]
+  assert.deepEqual(queuedCompanions(queues, candidateView(C2)), ['버터', '우유']) // 겹치는 이름은 하나로
+  assert.deepEqual(queuedCompanions([], candidateView(C2)), []) // 주문 대기가 없으면 혼자 주문
+  assert.deepEqual(queuedCompanions(undefined, candidateView(C2)), []) // 주문 대기를 못 읽었으면 안내하지 않는다
+  assert.deepEqual(queuedCompanions(queues, candidateView(C1)), []) // 아직 거래처가 아닌 새 쇼핑몰 후보
+  assert.deepEqual(queuedCompanions(queues, { ...candidateView(C2), supplierId: 7, manual: true }), []) // 단골 가게
+  assert.deepEqual(queuedCompanions(queues, candidateView({ ...C2, supplierId: 7 })), []) // 같은 거래처라도 쇼핑몰 주문 대기만
+  assert.deepEqual(queuedCompanions(queues, null), [])
+  // 이 제안의 품목 줄은 뺀다 (승인 직후 다시 읽은 주문 대기)
+  const after = [{ supplierId: 3, orderMethod: 'BROWSER', lines: [{ itemId: 1, itemName: '버터' }, { itemId: 86, itemName: '원두' }] }]
+  assert.deepEqual(queuedCompanions(after, candidateView(C2), 86), ['버터'])
 })

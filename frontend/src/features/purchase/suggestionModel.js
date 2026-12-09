@@ -122,6 +122,7 @@ export function candidateView(candidate, { suppliers = [], malls = [] } = {}) {
     id: candidate.candidateId,
     manual, // 단골 가게 줄 (#423): 온라인으로 확인하지 않아 판매자 · 배송비가 없고, 산 적이 없으면 금액도 없다
     contact: manual ? supplier?.contact ?? null : null,
+    supplierId: candidate.supplierId ?? null, // 등록한 거래처 후보만. 그 거래처의 주문 대기를 찾는다 (queuedCompanions)
     place,
     partner: !candidate.supplierId && Boolean(candidate.mallKey), // 아직 거래처로 등록하지 않은 제휴 쇼핑몰 → 승인하면 거래처가 생긴다
     productName: candidate.productName,
@@ -230,6 +231,19 @@ export function queueSummary(queues = [], now = Date.now()) {
     },
     { malls: 0, lines: 0, total: 0, unpriced: 0, overdue: 0 },
   )
+}
+
+/**
+ * [바로 주문하기]로 함께 주문되는 품목: 고른 후보 거래처의 쇼핑몰 주문 대기에 이미 모인 품목 이름 (겹치는 이름은 하나로)
+ *   주문서는 주문 대기 하나 = 주문서 하나라서, 바로 주문해도 먼저 담아 둔 품목이 같이 주문된다
+ *   단골 가게 후보 · 아직 거래처가 아닌 새 쇼핑몰 후보(supplierId 없음)는 쇼핑몰 주문 대기가 없어 빈 목록
+ *   이 제안의 품목(itemId) 줄은 뺀다: 승인 직후 주문 대기를 다시 읽으면 방금 담은 줄이 보이기 때문
+ */
+export function queuedCompanions(queues, view, itemId = null) {
+  if (!view || view.manual || !view.supplierId) return []
+  const queue = (queues ?? []).find((row) => row.supplierId === view.supplierId && row.orderMethod === 'BROWSER')
+  const others = (queue?.lines ?? []).filter((line) => itemId === null || line.itemId !== itemId)
+  return [...new Set(others.map((line) => line.itemName ?? line.productName).filter(Boolean))]
 }
 
 /** 도착 예정일 '2026-12-05' → '12월 5일 도착 예정'. 없으면 '도착일 미정' */

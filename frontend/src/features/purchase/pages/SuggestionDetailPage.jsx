@@ -11,16 +11,17 @@ import { toast } from '@/components/ui/toast'
 import { won } from '@/lib/format'
 import { eulReul } from '@/features/purchase/channels'
 import {
-  EDIT_REASONS, REJECT_REASONS, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, editLines, manualApproveText, manualLines,
+  EDIT_REASONS, REJECT_REASONS, arrivalText, autoAlternativeNotice, canSearchAlternatives, candidateView, editLines, manualApproveText, manualLines, queuedCompanions,
 } from '@/features/purchase/suggestionModel'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import {
-  useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion, useRegenerateSuggestion, useSearchAlternatives,
+  useCandidateNames, useCreateCheckout, useDecideSuggestion, useEditSuggestion, useOrderQueues, usePurchaseSuggestion, useRegenerateSuggestion, useSearchAlternatives,
 } from '@/features/purchase/suggestionQueries'
 import { useBackToList } from '@/features/purchase/useBackToList'
 import { useInventoryItem } from '@/features/inventory/queries'
 
 const OPEN = ['PENDING', 'ON_HOLD']
+const MALL_SETTINGS = '/settings/integrations/malls'
 const CLOSED_TEXT = {
   APPROVED: '승인한 제안이에요. 주문 대기에서 이어서 진행해 주세요.',
   REJECTED: '반려한 제안이에요.',
@@ -34,7 +35,10 @@ const CLOSED_TEXT = {
  *   [수량 고치기] → 이유와 함께 새 버전 (POST …/edits, 25 발주 조건 수정을 대신한다)
  *   [다시 추천받기] → 같은 품목 · 주 거래처로 다시 찾는다 (POST …/regenerations). 도착 예정일이 지난 묵은 제안은 승인이 거절되므로 이걸로 새로 받는다
  *     AI 작업이면 찾는 중 화면(24-2)으로, 단골 가게는 바로 만든 새 버전으로 바꾼다. 못 찾으면 이 제안은 그대로 남는다
- *   승인 → 쇼핑몰은 주문 대기(24-3)에 모인다. 보류 · 반려는 후보를 보지 않는다
+ *   쇼핑몰 후보 승인은 두 가지. 보류 · 반려는 후보를 보지 않는다
+ *     [바로 주문하기] → 승인 뒤 그 쇼핑몰 주문 대기로 바로 [주문서 만들기](#408) → 결제 화면(24-4). 먼저 담아 둔 품목도 같은 주문서로 같이 나간다
+ *       주문서 만들기가 실패해도 승인은 남는다 (품목은 주문 대기에): 쇼핑몰 연결 필요면 연결 화면, 그 밖은 주문 대기(24-3)로
+ *     [묶어서 주문하기] → 승인만 하고 주문 대기(24-3)로. 다 모은 뒤 거기서 [주문서 만들기]
  *   단골 가게 줄(#423, 상품 코드 없음): AI 없이 필요량으로 만든 제안. 금액을 모르면 수량만 보여 준다.
  *   [대안 추천 받기] (주 거래처 추천 = 단골 가게 줄 · 지정 상품에서만) → 대안 탐색 작업(24-2, ?alt=)
  *     → 찾으면 주 거래처 줄(첫 줄) + 대안 최대 2개(주 거래처 쇼핑몰의 다른 상품 · 제휴 쇼핑몰)의 새 버전으로 바뀐다
@@ -71,7 +75,9 @@ function Detail({ suggestion }) {
   const decide = useDecideSuggestion()
   const alternatives = useSearchAlternatives()
   const regenerate = useRegenerateSuggestion()
-  const busy = decide.isPending || alternatives.isPending || regenerate.isPending
+  const queues = useOrderQueues()
+  const createCheckout = useCreateCheckout()
+  const busy = decide.isPending || alternatives.isPending || regenerate.isPending || createCheckout.isPending
   const candidates = suggestion.payload?.candidates ?? []
   const views = candidates.map((candidate) => candidateView(candidate, names))
   // 단골 가게 줄 수량은 품목의 구매 단위(팩 · 박스)다. 요약 문장(서버)과 같은 단위를 쓴다 (설정이 없으면 개, 품목을 못 읽었으면 단위를 비운다)
@@ -82,9 +88,14 @@ function Detail({ suggestion }) {
   const [rejecting, setRejecting] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
   const [manual, setManual] = useState(null) // 단골 가게 승인 뒤 { step: 'contact' | 'result', order, supplierName, contact }
+  const [approveMode, setApproveMode] = useState(null) // 누른 승인 버튼: 'now' 바로 주문하기 · 'bundle' 묶어서 주문하기 · 'single' 단골 가게
   const open = OPEN.includes(suggestion.status)
   const notice = autoAlternativeNotice(suggestion)
   const chosen = views.find((view) => view.id === picked)
+  const mallChosen = Boolean(chosen) && !chosen.manual
+  // 바로 주문하기: 승인하면 제안을 다시 읽어 '승인함'이 되지만, 주문서를 요청하는 동안은 버튼(진행 표시)을 그대로 둔다
+  const showActions = open || createCheckout.isPending
+  const companions = queuedCompanions(queues.data, chosen, suggestion.payload?.itemId ?? null)
   // 찾는 중 화면에 보여 줄 품목 이름: 단골 가게 줄은 품목 이름, 쇼핑몰 추천은 제목("{품목} 발주")에서
   const itemName = views.find((view) => view.manual)?.productName ?? suggestion.title?.replace(/ 발주$/, '')
   // 단골 가게 다시 계산은 단골 가게 줄 하나만 새로 만든다 → 이미 찾은 대안이 있으면 버리게 되므로 그때는 버튼을 두지 않는다
@@ -96,17 +107,38 @@ function Detail({ suggestion }) {
       { onSuccess: done, onError: (error) => toast(error.message, { tone: 'error' }) },
     )
 
-  const approve = () =>
+  const approve = (mode) => {
+    setApproveMode(mode)
     send({ decision: 'APPROVED', candidateId: picked }, (result) => {
       if (chosen.manual) {
         // 단골 가게: 승인 직후 연락 시트 (주문 대기에 지금까지 모인 품목 전체로 연락한다)
         setManual({ step: 'contact', order: result.purchaseOrder, supplierName: chosen.place, contact: chosen.contact })
         return
       }
-      const browser = result.purchaseOrder?.orderMethod === 'BROWSER'
+      const order = result.purchaseOrder
+      const browser = order?.orderMethod === 'BROWSER'
+      if (mode === 'now' && browser) {
+        orderNow(order.id)
+        return
+      }
       if (result.supplierCreated) toast(`${eulReul(chosen.place)} 거래처로 추가했어요. 주문서를 만들려면 쇼핑몰 연결이 필요해요`, { tone: 'info' })
-      else toast(browser ? `${chosen.place} 주문 대기에 담았어요` : '승인했어요. 거래처로 주문을 보내요', { tone: 'success' })
+      else toast(browser ? `${chosen.place} 주문 대기에 담았어요. 다 모으면 [주문서 만들기]를 눌러 주세요` : '승인했어요. 거래처로 주문을 보내요', { tone: 'success' })
       leave(browser ? '/orders/queue' : '/orders')
+    })
+  }
+  // 바로 주문하기: 승인으로 담긴 주문 대기를 바로 주문서로. 실패해도 승인은 그대로라 품목은 주문 대기에 남는다
+  const orderNow = (purchaseOrderId) =>
+    createCheckout.mutate(purchaseOrderId, {
+      onSuccess: () => leave(`/orders/checkout?order=${purchaseOrderId}`),
+      onError: (error) => {
+        if (error.code === 'MALL_AUTH_REQUIRED') {
+          toast(`${chosen.place} 주문 대기에 담았어요. 주문하려면 쇼핑몰 연결이 필요해요`, { tone: 'info' })
+          leave(MALL_SETTINGS)
+          return
+        }
+        toast(`승인은 됐지만 주문서를 만들지 못했어요. ${error.message} 주문 대기에서 [주문서 만들기]를 다시 눌러 주세요`, { tone: 'error' })
+        leave('/orders/queue')
+      },
     })
   // 대안 탐색: 이 화면을 찾는 중 화면으로 바꾼다. 찾으면 그 화면이 새 버전으로, 못 찾으면 이 제안으로 돌아오게 한다
   const searchAlternatives = () =>
@@ -153,7 +185,7 @@ function Detail({ suggestion }) {
         {suggestion.summary && <P tone="ink">{suggestion.summary}</P>}
       </div>
 
-      {!open && (
+      {!showActions && (
         <Card tone="amber">
           <P tone="ink">{CLOSED_TEXT[suggestion.status] ?? '이미 끝난 제안이에요.'}</P>
           {suggestion.status === 'APPROVED' && <Button to="/orders/queue">주문 대기 보기</Button>}
@@ -181,7 +213,7 @@ function Detail({ suggestion }) {
       )}
       {views.length === 0 && <EmptyState kind="no-results" title="후보가 없어요" description="품목 화면에서 다시 [발주 추천 받기]를 눌러 주세요." />}
 
-      {open && views.length > 0 && (
+      {showActions && views.length > 0 && (
         <>
           <ButtonRow>
             <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>
@@ -193,9 +225,27 @@ function Detail({ suggestion }) {
               </ButtonLoading>
             )}
           </ButtonRow>
-          <ButtonLoading loading={decide.isPending && decide.variables?.decision === 'APPROVED'} loadingText="승인하고 있어요" disabled={!chosen || busy} onClick={approve}>
-            {!chosen ? '후보를 골라 주세요' : chosen.manual ? manualApproveText(chosen) : `${chosen.place} 후보로 승인 · ${won(chosen.total)}원`}
-          </ButtonLoading>
+          {mallChosen ? (
+            <>
+              {companions.length > 0 && <P small>{chosen.place} 주문 대기의 {companions.join(' · ')}도 함께 주문돼요.</P>}
+              <ButtonLoading
+                loading={approveMode === 'now' && (decide.isPending || createCheckout.isPending)}
+                loadingText={createCheckout.isPending ? '주문서를 요청하고 있어요' : '승인하고 있어요'}
+                disabled={busy}
+                onClick={() => approve('now')}
+              >
+                {companions.length > 0 || chosen.total === null ? '바로 주문하기' : `바로 주문하기 · ${won(chosen.total)}원`}
+              </ButtonLoading>
+              <ButtonLoading variant="outline" loading={approveMode === 'bundle' && decide.isPending} loadingText="승인하고 있어요" disabled={busy} onClick={() => approve('bundle')}>
+                묶어서 주문하기
+              </ButtonLoading>
+              <P small>묶어서 주문하면 주문 대기에 모았다가 [주문서 만들기]로 한 번에 주문해요. 결제는 쇼핑몰 화면에서 직접 해요.</P>
+            </>
+          ) : (
+            <ButtonLoading loading={decide.isPending && decide.variables?.decision === 'APPROVED'} loadingText="승인하고 있어요" disabled={!chosen || busy} onClick={() => approve('single')}>
+              {!chosen ? '후보를 골라 주세요' : manualApproveText(chosen)}
+            </ButtonLoading>
+          )}
           <ButtonRow>
             <Button variant="secondary" disabled={busy || suggestion.status === 'ON_HOLD'} onClick={hold}>
               보류
