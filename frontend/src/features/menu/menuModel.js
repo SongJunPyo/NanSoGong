@@ -324,6 +324,19 @@ export function draftUnitNote(row, item) {
   return `AI 초안은 ${Number(row.draftQuantity)}${unitLabel(row.draftUnit)}였어요. ${unitLabel(item.unit)} 기준 사용량으로 다시 입력해 주세요.`
 }
 
+// 재료 줄 단위 → 재고 품목 관리 단위. 서버가 관리 단위로 못 바꾼 줄은 AI 초안 단위('ml' · 'kg' 등)가 그대로 온다
+const ITEM_UNIT_OF = { g: 'G', kg: 'G', ml: 'ML', l: 'ML', ea: 'EA', 개: 'EA' }
+
+/** 재료 줄 단위로 새 품목의 관리 단위를 정한다. 모르는 단위면 '' (사장님이 고른다 — 관리 단위는 저장 뒤 못 바꾼다) */
+export const itemUnitFromRow = (unit) => ITEM_UNIT_OF[String(unit ?? '').trim().toLowerCase()] ?? ''
+
+/** 팝업에서 등록한 품목을 줄에 연결할 때 남길 안내: AI 초안 단위 안내가 없고 줄 단위가 품목 관리 단위와 다르면 사용량을 다시 보라고 알린다 */
+export function linkedUnitNote(row, item) {
+  const draft = draftUnitNote(row, item)
+  if (draft || !row.unit || row.unit === item.unit) return draft
+  return `레시피 단위(${unitLabel(row.unit)})와 품목 관리 단위(${unitLabel(item.unit)})가 달라요. ${unitLabel(item.unit)} 기준 사용량으로 다시 입력해 주세요.`
+}
+
 /** 추천 상세의 레시피 줄 → 레시피 편집기 줄. 매장 품목을 찾은 줄만 품목이 채워지고, 새 재료 · 못 찾은 줄은 사장님이 고른다 */
 export const rowsFromSuggestion = (detail) => (detail?.lines ?? []).map((line) => {
   const found = line.ok && line.itemId != null
