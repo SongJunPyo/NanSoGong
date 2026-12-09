@@ -33,6 +33,7 @@ import DiscardPage from '@/features/inventory/pages/DiscardPage'
 import OrderRecommendationPage from '@/features/purchase/pages/OrderRecommendationPage'
 import SuggestionDetailPage from '@/features/purchase/pages/SuggestionDetailPage'
 import SuggestionJobPage from '@/features/purchase/pages/SuggestionJobPage'
+import SuggestionBatchPage from '@/features/purchase/pages/SuggestionBatchPage'
 import OrderQueuePage from '@/features/purchase/pages/OrderQueuePage'
 import CheckoutPage from '@/features/purchase/pages/CheckoutPage'
 import CheckoutReturnPage from '@/features/purchase/pages/CheckoutReturnPage'
@@ -110,6 +111,7 @@ export const ROUTES = [
   ['24 발주 제안', '/orders/recommendation', OrderRecommendationPage, 'UF-12'],
   ['24-1 발주 제안 상세 (후보 고르기 · 수량 고치기 · 승인)', '/orders/recommendation/:suggestionId', SuggestionDetailPage, 'UF-12'],
   ['24-2 발주 제안 찾는 중', '/orders/recommendation/jobs/:jobId', SuggestionJobPage, 'UF-12'],
+  ['24-6 한 번에 주문하기 (AI 발주 추천 묶음 승인)', '/orders/recommendation/batch', SuggestionBatchPage, 'UF-12'],
   ['24-3 쇼핑몰별 주문 대기', '/orders/queue', OrderQueuePage, 'UF-13'],
   ['24-4 결제만 남았어요', '/orders/checkout', CheckoutPage, 'UF-13'],
   ['24-5 결제 돌아오기', '/orders/checkout/return', CheckoutReturnPage, 'UF-13'],

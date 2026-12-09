@@ -237,13 +237,107 @@ export function queueSummary(queues = [], now = Date.now()) {
  * [바로 주문하기]로 함께 주문되는 품목: 고른 후보 거래처의 쇼핑몰 주문 대기에 이미 모인 품목 이름 (겹치는 이름은 하나로)
  *   주문서는 주문 대기 하나 = 주문서 하나라서, 바로 주문해도 먼저 담아 둔 품목이 같이 주문된다
  *   단골 가게 후보 · 아직 거래처가 아닌 새 쇼핑몰 후보(supplierId 없음)는 쇼핑몰 주문 대기가 없어 빈 목록
- *   이 제안의 품목(itemId) 줄은 뺀다: 승인 직후 주문 대기를 다시 읽으면 방금 담은 줄이 보이기 때문
+ *   이 제안의 품목 줄은 뺀다: 승인 직후 주문 대기를 다시 읽으면 방금 담은 줄이 보이기 때문
+ * @param exclude 뺄 품목 번호 하나 또는 여러 개(배열 · Set). 묶음은 묶음의 모든 품목을 뺀다
  */
-export function queuedCompanions(queues, view, itemId = null) {
+export function queuedCompanions(queues, view, exclude = null) {
   if (!view || view.manual || !view.supplierId) return []
+  const skip = new Set(exclude === null || exclude === undefined ? [] : typeof exclude === 'object' ? [...exclude].map(Number) : [Number(exclude)])
   const queue = (queues ?? []).find((row) => row.supplierId === view.supplierId && row.orderMethod === 'BROWSER')
-  const others = (queue?.lines ?? []).filter((line) => itemId === null || line.itemId !== itemId)
+  const others = (queue?.lines ?? []).filter((line) => !skip.has(Number(line.itemId)))
   return [...new Set(others.map((line) => line.itemName ?? line.productName).filter(Boolean))]
+}
+
+// ---- 묶음 승인 (AI 발주 추천에서 여러 품목을 골라 [주문하기]) ----
+
+export const BATCH_PATH = '/orders/recommendation/batch'
+
+/**
+ * 묶음 주소: 품목마다 '품목번호:j작업번호'(AI 가 찾는 중) 또는 '품목번호:s제안번호'(바로 만든 제안). 새로고침해도 같은 묶음을 본다
+ * @param started [{ itemId, next: startOutcome 결과 }] — 시작한(suggestion · job) 품목만
+ */
+export function batchPath(started) {
+  const parts = started.map(({ itemId, next }) => `${Number(itemId)}:${next.kind === 'job' ? `j${next.jobId}` : `s${next.suggestionId}`}`)
+  return `${BATCH_PATH}?items=${parts.join(',')}`
+}
+
+/** 묶음 주소의 items → [{ itemId, jobId, suggestionId }]. 모양이 틀린 칸 · 겹친 품목은 뺀다 */
+export function parseBatch(items) {
+  const seen = new Set()
+  const entries = []
+  for (const part of String(items ?? '').split(',')) {
+    const match = /^(\d+):([js])(\d+)$/.exec(part.trim())
+    if (!match || seen.has(Number(match[1]))) continue
+    seen.add(Number(match[1]))
+    entries.push({ itemId: Number(match[1]), jobId: match[2] === 'j' ? Number(match[3]) : null, suggestionId: match[2] === 's' ? Number(match[3]) : null })
+  }
+  return entries
+}
+
+/**
+ * 묶음 품목 하나의 지금 상태 → { state, suggestion, errorCode, status }
+ *   ready: 결정 전(검토 대기 · 보류) 제안이 있다. 품목으로 찾으므로 수량을 고쳐 생긴 새 버전도 같은 품목이다
+ *   searching: AI 가 찾는 중이거나, 만든 제안을 아직 읽는 중
+ *   failed: AI 가 찾지 못했거나 작업을 읽지 못했다 (errorCode)
+ *   closed: 그 제안이 이미 끝났다 (status = 승인 · 반려 · 만료 등. 상세에서 따로 승인한 경우)
+ * @param open 결정 전 발주 제안 목록 · job { data, isError } · fetched 만든 제안을 번호로 읽은 것 { data, isError }
+ */
+export function batchRow(entry, { open = [], job = null, fetched = null } = {}) {
+  const live = open.find((suggestion) => Number(suggestion?.payload?.itemId) === entry.itemId)
+  if (live) return { state: 'ready', suggestion: live }
+  let suggestionId = entry.suggestionId
+  if (entry.jobId) {
+    if (job?.isError) return { state: 'failed', errorCode: null }
+    const view = jobView(job?.data)
+    if (view.state === 'running') return { state: 'searching' }
+    if (view.state === 'failed') return { state: 'failed', errorCode: view.errorCode }
+    suggestionId = view.suggestionId
+  }
+  if (!suggestionId || fetched?.isError) return { state: 'failed', errorCode: null }
+  const suggestion = fetched?.data
+  if (!suggestion) return { state: 'searching' }
+  if (['PENDING', 'ON_HOLD'].includes(suggestion.status)) return { state: 'ready', suggestion }
+  return { state: 'closed', status: suggestion.status }
+}
+
+/** 묶음에서 이미 끝난 품목 문구 */
+export function batchClosedText(status) {
+  if (status === 'APPROVED') return '이미 승인했어요. 같은 곳 주문서에 함께 담겨요'
+  if (status === 'REJECTED') return '반려한 제안이에요'
+  if (status === 'EXPIRED') return '부족이 풀려 끝난 제안이에요'
+  return '이미 끝난 제안이에요'
+}
+
+/**
+ * 체크한 품목(추천 후보 = 첫 후보)을 주문서 단위로 묶어 미리 보여 줄 것
+ *   주문서는 쇼핑몰마다 하나: 등록한 거래처는 supplierId, 새 쇼핑몰 후보는 mallKey 로 나눈다
+ * @returns {{ groups: [{ key, place, manual, items: string[], companions: string[] }], total, unpriced }}
+ *   total: 후보 총액 합 (배송비는 후보마다 따로 산 값이라 실제는 같거나 적다) · unpriced: 금액을 모르는 품목 수
+ */
+export function batchPlan(suggestions, names = {}, queues = []) {
+  const groups = new Map()
+  const itemIds = suggestions.map((row) => Number(row.payload?.itemId))
+  let total = 0
+  let unpriced = 0
+  for (const suggestion of suggestions) {
+    const candidate = suggestion.payload?.candidates?.[0]
+    if (!candidate) continue
+    const view = candidateView(candidate, names)
+    const amount = view.total
+    if (amount === null) unpriced += 1
+    else total += amount
+    const key = view.supplierId ? `s${view.supplierId}` : `m${candidate.mallKey}`
+    if (!groups.has(key)) groups.set(key, { key, place: view.place, manual: view.manual, items: [], companions: queuedCompanions(queues, view, itemIds) })
+    groups.get(key).items.push(batchItemName(suggestion))
+  }
+  return { groups: [...groups.values()], total, unpriced }
+}
+
+/** 제안의 품목 이름: 단골 가게 줄은 상품 이름(= 품목 이름), 쇼핑몰 추천은 제목("{품목} 발주")에서 */
+export function batchItemName(suggestion) {
+  const candidates = suggestion?.payload?.candidates ?? []
+  const manual = candidates.find(isManualCandidate)
+  return manual?.productName ?? suggestion?.title?.replace(/ 발주$/, '') ?? '품목'
 }
 
 /** 도착 예정일 '2026-12-05' → '12월 5일 도착 예정'. 없으면 '도착일 미정' */

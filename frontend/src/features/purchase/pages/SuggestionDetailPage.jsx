@@ -39,6 +39,7 @@ const CLOSED_TEXT = {
  *     [바로 주문하기] → 승인 뒤 그 쇼핑몰 주문 대기로 바로 [주문서 만들기](#408) → 결제 화면(24-4). 먼저 담아 둔 품목도 같은 주문서로 같이 나간다
  *       주문서 만들기가 실패해도 승인은 남는다 (품목은 주문 대기에): 쇼핑몰 연결 필요면 연결 화면, 그 밖은 주문 대기(24-3)로
  *     [묶어서 주문하기] → 승인만 하고 주문 대기(24-3)로. 다 모은 뒤 거기서 [주문서 만들기]
+ *       한 번에 주문하기(24-6)의 [자세히]로 왔으면(state.fromBatch) 그 화면으로 돌아간다
  *   단골 가게 줄(#423, 상품 코드 없음): AI 없이 필요량으로 만든 제안. 금액을 모르면 수량만 보여 준다.
  *   [대안 추천 받기] (주 거래처 추천 = 단골 가게 줄 · 지정 상품에서만) → 대안 탐색 작업(24-2, ?alt=)
  *     → 찾으면 주 거래처 줄(첫 줄) + 대안 최대 2개(주 거래처 쇼핑몰의 다른 상품 · 제휴 쇼핑몰)의 새 버전으로 바뀐다
@@ -68,6 +69,8 @@ export default function SuggestionDetailPage() {
 
 function Detail({ suggestion }) {
   const navigate = useNavigate()
+  const location = useLocation()
+  const fromBatch = Boolean(location.state?.fromBatch) // 한 번에 주문하기(24-6)의 [자세히]로 왔는지
   const list = useBackToList()
   // 승인하면 이 제안은 끝나므로, 다음 화면을 이 화면 자리에 넣어 뒤로 가기로 끝난 제안에 돌아오지 않게 한다
   const leave = (to) => navigate(to, { replace: true, state: list.state })
@@ -119,6 +122,12 @@ function Detail({ suggestion }) {
       const browser = order?.orderMethod === 'BROWSER'
       if (mode === 'now' && browser) {
         orderNow(order.id)
+        return
+      }
+      if (fromBatch && browser) {
+        // 한 번에 주문하기(24-6)에서 왔으면 그 화면으로 돌아간다. 담은 품목은 같은 쇼핑몰 주문서에 함께 담긴다
+        toast(`${chosen.place} 주문 대기에 담았어요. 한 번에 주문할 때 함께 주문돼요`, { tone: 'success' })
+        navigate(-1)
         return
       }
       if (result.supplierCreated) toast(`${eulReul(chosen.place)} 거래처로 추가했어요. 주문서를 만들려면 쇼핑몰 연결이 필요해요`, { tone: 'info' })
