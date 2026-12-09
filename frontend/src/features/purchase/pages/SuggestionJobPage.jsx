@@ -13,6 +13,7 @@ import { aiJobScope, useAiJobNoticeStore, useAiSheetOpen } from '@/store/useAiJo
  * 24-2 AI 가 후보를 찾는 중 (#466) — [발주 추천 받기]로 시작한 작업을 2초마다 보고, 제안이 저장되면 그 제안(24-1)으로 바꾼다
  *   ?item=우유 : 화면에 보여 줄 품목 이름 (작업 응답에는 품목 이름이 없다)
  *   ?alt=9 : 주 거래처 추천 9의 대안 추천 받기 작업. 못 찾으면 그 추천이 그대로 있으니 그 추천으로 돌아간다
+ *   ?base=9 : 추천 9의 다시 추천받기 작업. 못 찾으면 추천 9가 그대로 있으니 그 추천으로 돌아간다
  */
 export default function SuggestionJobPage() {
   const { jobId } = useParams()
@@ -23,6 +24,7 @@ export default function SuggestionJobPage() {
   const view = jobView(job.data)
   const item = params.get('item')
   const alt = params.get('alt')
+  const base = params.get('base')
   // 이 화면이 결과로 바로 넘어가므로, 보고 있는 동안 끝나면 AI 도우미가 따로 알리지 않는다
   useAiSheetOpen(`PURCHASE:${jobId}`, true)
   const { memberId, storeId } = useStoreScope()
@@ -60,10 +62,12 @@ export default function SuggestionJobPage() {
       ) : (
         <EmptyState
           kind="error"
-          {...jobFailText(view.errorCode, { alternatives: Boolean(alt) })}
+          {...jobFailText(view.errorCode, { alternatives: Boolean(alt), regenerated: Boolean(base) })}
           action={
             alt ? (
               <Button onClick={() => navigate(`/orders/recommendation/${alt}`, { replace: true, state: list.state })}>주 거래처 추천으로</Button>
+            ) : base ? (
+              <Button onClick={() => navigate(`/orders/recommendation/${base}`, { replace: true, state: list.state })}>원래 추천으로</Button>
             ) : (
               <Button to="/inventory">재고로 가기</Button>
             )

@@ -54,6 +54,12 @@ export function createPurchaseApi(request) {
     /** 수량 고치기: 남길 후보와 수량 + 이유(RECIPE_USAGE · STOCK_SITUATION · SUPPLIER · OTHER, OTHER 면 reasonText) → 새 버전 */
     editSuggestion: (storeId, suggestionId, { candidates, reason, reasonText = null }) =>
       request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/edits`, json('POST', { candidates, reason, reasonText })),
+    /**
+     * 다시 추천받기 (`POST …/purchase-orders/suggestions/{id}/regenerations`). 같은 품목 · 주 거래처로 다시 찾아 새 버전을 만든다.
+     * 202 AI 작업 { jobId, … } · 단골 가게는 AI 없이 201 새 제안 { suggestionId, … }. 작업 중 · 지난 버전 · 결정한 제안이면 409
+     */
+    regenerateSuggestion: (storeId, suggestionId) =>
+      request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/regenerations`, { method: 'POST' }),
     /** 승인(candidateId 필수) · 보류 · 반려 */
     decideSuggestion: (storeId, suggestionId, { decision, candidateId = null, reason = null }) =>
       request(`${orders(storeId)}/suggestions/${encodeURIComponent(suggestionId)}/decisions`, json('POST', { decision, reason, candidateId })),

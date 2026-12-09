@@ -15,7 +15,7 @@ import {
 } from '@/features/purchase/suggestionModel'
 import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/components/ManualOrderSheets'
 import {
-  useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion, useSearchAlternatives,
+  useCandidateNames, useDecideSuggestion, useEditSuggestion, usePurchaseSuggestion, useRegenerateSuggestion, useSearchAlternatives,
 } from '@/features/purchase/suggestionQueries'
 import { useBackToList } from '@/features/purchase/useBackToList'
 
@@ -31,6 +31,8 @@ const CLOSED_TEXT = {
  * 24-1 발주 제안 (UF-12 5 ~ 6단계, #466 · #463) — 품목 하나의 후보(지정 상품 또는 대안 최대 2개) 중 하나를 골라 승인
  *   후보마다 단가 · 배송비 · 총액 · 도착일 · 대안 사유. 금액은 서버 계산 그대로 (첫 후보 = 가장 싼 후보 = 추천)
  *   [수량 고치기] → 이유와 함께 새 버전 (POST …/edits, 25 발주 조건 수정을 대신한다)
+ *   [다시 추천받기] → 같은 품목 · 주 거래처로 다시 찾는다 (POST …/regenerations). 도착 예정일이 지난 묵은 제안은 승인이 거절되므로 이걸로 새로 받는다
+ *     AI 작업이면 찾는 중 화면(24-2)으로, 단골 가게는 바로 만든 새 버전으로 바꾼다. 못 찾으면 이 제안은 그대로 남는다
  *   승인 → 쇼핑몰은 주문 대기(24-3)에 모인다. 보류 · 반려는 후보를 보지 않는다
  *   단골 가게 줄(#423, 상품 코드 없음): AI 없이 필요량으로 만든 제안. 금액을 모르면 수량만 보여 준다.
  *   [대안 추천 받기] (주 거래처 추천 = 단골 가게 줄 · 지정 상품에서만) → 대안 탐색 작업(24-2, ?alt=)
@@ -67,6 +69,8 @@ function Detail({ suggestion }) {
   const names = useCandidateNames()
   const decide = useDecideSuggestion()
   const alternatives = useSearchAlternatives()
+  const regenerate = useRegenerateSuggestion()
+  const busy = decide.isPending || alternatives.isPending || regenerate.isPending
   const candidates = suggestion.payload?.candidates ?? []
   const views = candidates.map((candidate) => candidateView(candidate, names))
   const [picked, setPicked] = useState(views[0]?.id ?? null)
@@ -77,6 +81,10 @@ function Detail({ suggestion }) {
   const open = OPEN.includes(suggestion.status)
   const notice = autoAlternativeNotice(suggestion)
   const chosen = views.find((view) => view.id === picked)
+  // 찾는 중 화면에 보여 줄 품목 이름: 단골 가게 줄은 품목 이름, 쇼핑몰 추천은 제목("{품목} 발주")에서
+  const itemName = views.find((view) => view.manual)?.productName ?? suggestion.title?.replace(/ 발주$/, '')
+  // 단골 가게 다시 계산은 단골 가게 줄 하나만 새로 만든다 → 이미 찾은 대안이 있으면 버리게 되므로 그때는 버튼을 두지 않는다
+  const canRegenerate = !(views.some((view) => view.manual) && views.length > 1)
 
   const send = (body, done) =>
     decide.mutate(
@@ -100,9 +108,19 @@ function Detail({ suggestion }) {
   const searchAlternatives = () =>
     alternatives.mutate(suggestion.suggestionId, {
       onSuccess: (job) => {
-        // 품목 이름: 단골 가게 줄은 품목 이름, 쇼핑몰 추천은 제목("{품목} 발주")에서
-        const item = views.find((view) => view.manual)?.productName ?? suggestion.title?.replace(/ 발주$/, '')
-        leave(`/orders/recommendation/jobs/${job.jobId}?${new URLSearchParams({ ...(item ? { item } : {}), alt: String(suggestion.suggestionId) })}`)
+        leave(`/orders/recommendation/jobs/${job.jobId}?${new URLSearchParams({ ...(itemName ? { item: itemName } : {}), alt: String(suggestion.suggestionId) })}`)
+      },
+      onError: (error) => toast(error.message, { tone: 'error' }),
+    })
+  // 다시 추천받기: AI 작업이면 찾는 중 화면, 단골 가게는 새 버전으로 이 화면을 바꾼다
+  const regenerateNow = () =>
+    regenerate.mutate(suggestion.suggestionId, {
+      onSuccess: (result) => {
+        if (result?.jobId) leave(`/orders/recommendation/jobs/${result.jobId}?${new URLSearchParams({ ...(itemName ? { item: itemName } : {}), base: String(suggestion.suggestionId) })}`)
+        else {
+          toast('지금 필요량으로 다시 계산했어요', { tone: 'success' })
+          leave(`/orders/recommendation/${result.suggestionId}`)
+        }
       },
       onError: (error) => toast(error.message, { tone: 'error' }),
     })
@@ -152,7 +170,7 @@ function Detail({ suggestion }) {
       {canSearchAlternatives(suggestion) && (
         <Card tone="line">
           <P small>주 거래처 추천 말고 다른 상품도 찾아볼까요? AI가 대신 살 상품을 최대 2개 더 찾아 드려요.</P>
-          <ButtonLoading variant="outline" loading={alternatives.isPending} loadingText="찾기 시작하고 있어요" disabled={decide.isPending} onClick={searchAlternatives}>
+          <ButtonLoading variant="outline" loading={alternatives.isPending} loadingText="찾기 시작하고 있어요" disabled={busy} onClick={searchAlternatives}>
             대안 추천 받기
           </ButtonLoading>
         </Card>
@@ -161,17 +179,24 @@ function Detail({ suggestion }) {
 
       {open && views.length > 0 && (
         <>
-          <Button variant="outline" onClick={() => setEditing(true)}>
-            수량 고치기
-          </Button>
-          <ButtonLoading loading={decide.isPending && decide.variables?.decision === 'APPROVED'} loadingText="승인하고 있어요" disabled={!chosen || decide.isPending} onClick={approve}>
+          <ButtonRow>
+            <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>
+              수량 고치기
+            </Button>
+            {canRegenerate && (
+              <ButtonLoading variant="outline" loading={regenerate.isPending} loadingText="다시 찾고 있어요" disabled={busy} onClick={regenerateNow}>
+                다시 추천받기
+              </ButtonLoading>
+            )}
+          </ButtonRow>
+          <ButtonLoading loading={decide.isPending && decide.variables?.decision === 'APPROVED'} loadingText="승인하고 있어요" disabled={!chosen || busy} onClick={approve}>
             {!chosen ? '후보를 골라 주세요' : chosen.manual ? manualApproveText(chosen) : `${chosen.place} 후보로 승인 · ${won(chosen.total)}원`}
           </ButtonLoading>
           <ButtonRow>
-            <Button variant="secondary" disabled={decide.isPending || suggestion.status === 'ON_HOLD'} onClick={hold}>
+            <Button variant="secondary" disabled={busy || suggestion.status === 'ON_HOLD'} onClick={hold}>
               보류
             </Button>
-            <Button variant="secondary" disabled={decide.isPending} onClick={() => setRejecting(true)}>
+            <Button variant="secondary" disabled={busy} onClick={() => setRejecting(true)}>
               반려
             </Button>
           </ButtonRow>
