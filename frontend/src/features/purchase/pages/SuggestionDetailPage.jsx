@@ -17,7 +17,7 @@ import { ManualContactSheet, ManualResultSheet } from '@/features/purchase/compo
 import {
   useCandidateNames, useCreateCheckout, useDecideSuggestion, useEditSuggestion, useOrderQueues, usePurchaseSuggestion, useRegenerateSuggestion, useSearchAlternatives,
 } from '@/features/purchase/suggestionQueries'
-import { useBackToList } from '@/features/purchase/useBackToList'
+import { SUGGESTION_LIST, useBackToList } from '@/features/purchase/useBackToList'
 import { useInventoryItem } from '@/features/inventory/queries'
 
 const OPEN = ['PENDING', 'ON_HOLD']
@@ -25,7 +25,7 @@ const MALL_SETTINGS = '/settings/integrations/malls'
 const CLOSED_TEXT = {
   APPROVED: '승인한 제안이에요. 주문 대기에서 이어서 진행해 주세요.',
   REJECTED: '반려한 제안이에요.',
-  SUPERSEDED: '고치거나 다시 추천받아 새 버전이 생겼어요. 발주 제안 목록에서 새 버전을 열어 주세요.',
+  SUPERSEDED: '고치거나 다시 추천받아 새 버전이 생겼어요. 발주 현황 [검토 대기]에서 새 버전을 열어 주세요.',
   EXPIRED: '부족이 풀려 끝난 제안이에요.',
 }
 
@@ -59,7 +59,7 @@ export default function SuggestionDetailPage() {
       ) : suggestion.isError ? (
         <EmptyState kind="error" description={suggestion.error.message} action={<Button onClick={() => suggestion.refetch()}>다시 시도</Button>} />
       ) : suggestion.data.suggestionType !== 'PURCHASE' ? (
-        <EmptyState kind="error" title="발주 제안이 아니에요" description="목록에서 다시 열어 주세요." action={<Button to="/orders/recommendation">발주 제안 목록</Button>} />
+        <EmptyState kind="error" title="발주 제안이 아니에요" description="목록에서 다시 열어 주세요." action={<Button to={SUGGESTION_LIST}>검토 대기 보기</Button>} />
       ) : (
         <Detail key={suggestion.data.suggestionId} suggestion={suggestion.data} />
       )}
@@ -171,7 +171,7 @@ function Detail({ suggestion }) {
     })
   const hold = () =>
     send({ decision: 'ON_HOLD' }, () => {
-      toast('보류했어요. 발주 제안 목록에서 다시 볼 수 있어요', { tone: 'info' })
+      toast('보류했어요. 발주 현황 [검토 대기]에서 다시 볼 수 있어요', { tone: 'info' })
       list.goList()
     })
   const reject = () =>

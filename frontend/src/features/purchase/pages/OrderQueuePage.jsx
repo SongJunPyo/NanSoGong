@@ -52,7 +52,7 @@ export default function OrderQueuePage() {
           kind="done"
           title="주문 대기 중인 품목이 없어요"
           description="발주 제안에서 쇼핑몰 · 단골 가게 후보를 승인하면 거래처마다 여기에 모여요."
-          action={<Button onClick={list.goList}>발주 제안 보기</Button>}
+          action={<Button onClick={list.goList}>검토 대기 보기</Button>}
         />
       ) : (
         <>

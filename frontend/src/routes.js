@@ -108,7 +108,7 @@ export const ROUTES = [
   ['23-0 주간 재고 정비 알림', '/notifications/weekly-check', WeeklyCheckPushPage, 'UF-11'],
   ['23 실사 등록', '/inventory/adjust', AdjustPage, 'UF-11'],
   ['23-1 폐기·손실 등록', '/inventory/adjust/discard', DiscardPage, 'UF-11'],
-  ['24 발주 제안', '/orders/recommendation', OrderRecommendationPage, 'UF-12'],
+  ['24 발주 제안 (발주 현황 [검토 대기]로 넘김)', '/orders/recommendation', OrderRecommendationPage, 'UF-12'],
   ['24-1 발주 제안 상세 (후보 고르기 · 수량 고치기 · 승인)', '/orders/recommendation/:suggestionId', SuggestionDetailPage, 'UF-12'],
   ['24-2 발주 제안 찾는 중', '/orders/recommendation/jobs/:jobId', SuggestionJobPage, 'UF-12'],
   ['24-6 한 번에 주문하기 (AI 발주 추천 묶음 승인)', '/orders/recommendation/batch', SuggestionBatchPage, 'UF-12'],
