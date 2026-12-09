@@ -34,7 +34,7 @@ def store(store_id=KNOWN_STORE, **kw):
 
 def test_model_loads_two_horizons_with_same_features(model):
     assert set(model.boosters) == {7, 14}
-    assert model.trained_until == "2026-11-23"
+    assert model.trained_until == "2026-12-09"
     assert "store_id" in model.features and "recent_ratio" in model.features
 
 
@@ -44,7 +44,7 @@ def test_known_store_and_menu_use_the_model(model):
     assert [p.target_date for p in result.points] == TARGETS
     for p in result.points:
         assert p.drivers["method"] == "MODEL"
-        assert p.drivers["trainedUntil"] == "2026-11-23" and p.drivers["dataUntil"] == "2026-11-23"
+        assert p.drivers["trainedUntil"] == "2026-12-09" and p.drivers["dataUntil"] == "2026-11-23"
         assert 0 <= p.lower <= p.predicted <= p.upper
     # 요일 패턴을 따라간다: 평일 예측이 주말 예측보다 크다
     weekday = [p.predicted for p in result.points if p.target_date.weekday() < 5]
@@ -67,7 +67,7 @@ def test_closed_day_of_known_menu_keeps_model_method(model):
 
     assert result.points[0].predicted == 0.0
     assert result.points[0].drivers == {"method": "MODEL", "closed": True, "scheduleIds": [], "dataUntil": "2026-11-23",
-                                        "trainedUntil": "2026-11-23"}
+                                        "trainedUntil": "2026-12-09"}
     assert result.points[1].drivers["method"] == "MODEL" and "closed" not in result.points[1].drivers
 
 
