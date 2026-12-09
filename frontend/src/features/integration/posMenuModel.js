@@ -27,7 +27,7 @@ export function mappingChoices(row, menusQuery) {
 }
 
 /**
- * 설정 목록 "POS 서비스 연동" 오른쪽 값. 지금 연결할 수 있는 POS 는 토스 POS 하나라 분모는 1 이다 (금융 카드는 아직 목업이라 세지 않는다).
+ * 설정 목록 "POS 서비스 연동" 오른쪽 값. 지금 연결할 수 있는 POS 는 토스 POS 하나라 분모는 1 이다 (금융 연동은 POS 가 아니라 세지 않는다).
  * 목록은 GET /integrations?provider=TOSS_PLACE. 해제한 연동은 빼고, 오류 · 만료만 있으면 확인이 필요하다고 덧붙인다. 아직 못 읽었으면 빈 값
  */
 const SUPPORTED_POS = 1
