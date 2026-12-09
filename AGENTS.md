@@ -14,8 +14,9 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 |---|---|
 | FE | React 19, Vite, vite-plugin-pwa, Tailwind CSS v4, shadcn/ui, TanStack Query, Zustand (JavaScript · JSX, TypeScript 아님) |
 | BE | Java 21, Spring Boot 4, Spring Security + JWT, Spring Data JPA, Flyway, ShedLock, PostgreSQL 17, Redis |
-| AI | Python · FastAPI · LangGraph (구현 전), Claude API, `ml/` 수요 예측 (LightGBM), LangSmith 추적 |
-| Infra | Docker Compose(로컬), AWS (CloudFormation · ECR · CodeDeploy), GitHub Actions |
+| AI | Python · FastAPI · LangGraph, Claude API, `ml/` 수요 예측 (LightGBM), LangSmith 추적, Playwright 브라우저 실행기 |
+| 앱 · POS · 시연 | Capacitor 앱(`mobile/`), 토스 POS 플러그인(`pos-plugin/` · `pos-tab/`, TypeScript), 데모 쇼핑몰(`demo-mall/`, Next.js) |
+| Infra | Docker Compose(로컬), AWS (CloudFormation · ECR · CodeDeploy), GitHub Actions, Prometheus · Grafana |
 
 ## 1. 기준 문서
 
@@ -30,10 +31,11 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 | [docs/rules/db.md](docs/rules/db.md) | 표 · 칸 이름 · 타입, Flyway, 매장 분리, 공용 표 칸 계약 |
 | [docs/rules/architecture.md](docs/rules/architecture.md) | 시스템 구성 · 역할, Spring ↔ Python 경계, 상태 저장 위치, 배포 범위, **미정 사항** |
 | [docs/rules/issue.md](docs/rules/issue.md) | GitHub Issue 진행 관리, AI 에이전트의 이슈 갱신 규칙 |
-| [README.md](README.md) | 실행 방법, 환경 구성, 브랜치 전략, CI/CD, 자주 나는 문제 |
+| [README.md](README.md) | 프로젝트 소개, 기술 스택, 핵심 기술, 실행 방법, 환경 구성, CI/CD |
 | [유저 플로우 1.05](docs/pjt_source/유저_플로우_1.05.md), `요구사항정의서_수정본1.1.xlsx` | 사용자 흐름 · 예외 처리 · 기능 요구사항 번호(구현-x-y). 1.04 원본은 보존한다 |
-| [docs/pjt_source/store-agent-db.sql](docs/pjt_source/store-agent-db.sql) | 전체 표 구조 (32개) |
-| [contracts/](contracts/) | Spring ↔ Python 내부 API · 실행기 명령 · 결과의 JSON 예시. Java · Python 계약 테스트가 같은 파일로 모양을 검증한다 (실행기 계약은 지금 Python만. 기능별 폴더의 `README.md`) |
+| [docs/pjt_source/store-agent-db.sql](docs/pjt_source/store-agent-db.sql) | 전체 표 구조 (35개) |
+| [contracts/](contracts/) | Spring ↔ Python 내부 API · 실행기 명령 · 결과의 JSON 예시. Java · Python 계약 테스트가 같은 파일로 모양을 검증한다 (기능별 폴더의 `README.md`) |
+| 폴더별 `README.md` | 그 폴더의 실행 방법 · 설정 · 연동: [ai](ai/README.md) · [infra](infra/README.md) · [mock](mock/README.md) · [ml](ml/README.md) · [mobile](mobile/README.md) · [pos-plugin](pos-plugin/README.md) · [pos-tab](pos-tab/README.md) · [demo-mall](demo-mall/README.md) |
 | [.github/](.github/pull_request_template.md) PR · 이슈 템플릿 | PR 본문 형식(팀원이 할 일 포함), 기능 · 버그 · 도메인 요청 · 결정 이슈 형식 |
 | [WONIT-A/07_cicd](https://github.com/WONIT-A/07_cicd) | 구조의 기준. 새 패키지 · 폴더 · 클래스를 만들 때 같은 계층의 파일 모양을 먼저 참고한다 |
 
@@ -52,6 +54,7 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 | Spring ↔ Python 내부 API · 브라우저 실행기 | [architecture](docs/rules/architecture.md) · [ai](docs/rules/ai.md) · [backend](docs/rules/backend.md) |
 | `docker-compose*.yml` · `infra/` · `.github/workflows/` · 환경변수 | [README](README.md) · [architecture](docs/rules/architecture.md#배포-범위) · 이 파일 [4장](#4-환경--보안--github) |
 | `mock/` | [backend](docs/rules/backend.md#외부-연동--설정) · [domain](docs/rules/domain.md) |
+| `mobile/` · `pos-plugin/` · `pos-tab/` · `demo-mall/` | 그 폴더의 `README.md` · [domain](docs/rules/domain.md) 관련 절 (`pos-plugin/` 은 [contracts/pos-plugin](contracts/pos-plugin/README.md) 도) |
 | 문서 (`AGENTS.md` · `docs/`) | 이 파일 [6장](#6-프로젝트-문서-관리-규칙) |
 | GitHub Issue · PR | [issue](docs/rules/issue.md) · 이 파일 [4장](#4-환경--보안--github) |
 
@@ -139,7 +142,9 @@ AI 코딩 도구(Claude Code · Codex · Cursor 등)가 이 저장소에서 작�
 | `app.*` 설정 | `application.yml` + `common/AppProperties.java` |
 | 외부 API 응답 모양 | `mock/mappings/*.json` (같은 PR) |
 | 표 구조 | 새 Flyway 파일 ([db.md](docs/rules/db.md)) |
-| 그 밖의 버전 · 라이브러리 | [README 환경을 바꿀 때 규칙](README.md#4-환경을-바꿀-때-규칙) |
+| PostgreSQL · Redis 버전 | `docker-compose.yml` + `backend/src/test/.../TestcontainersConfig.java` + 운영 RDS · ElastiCache |
+| 라이브러리 추가 | `backend/build.gradle` / `frontend/package-lock.json` (npm install 후 lock 파일 커밋) |
+| Node 버전 | `.nvmrc` (Actions 도 이 파일을 읽는다) |
 
 환경 · 구조를 바꿔서 pull 받은 팀원이 직접 할 일이 생기면(명령 실행 · 새 환경변수 · 파일 삭제), PR 본문의 **"팀원이 할 일"** 칸에 적고 `env-change` 라벨을 붙인다. 사용자에게 "팀 공유 필요"라고 알린다.
 
@@ -199,7 +204,7 @@ docker compose down -v && docker compose up -d  # 로컬 DB 초기화
 | http://localhost:8089/__admin/requests | 목업이 받은 요청 기록 |
 | http://localhost:8001/docs | AI 서비스(FastAPI) API 문서 (`--profile ai`) |
 
-나머지 실행 방법 · 문제 해결은 [README](README.md)를 본다.
+나머지 실행 방법은 [README](README.md)를 본다.
 
 ## 5. 테스트 규칙
 
@@ -226,13 +231,14 @@ docker compose down -v && docker compose up -d  # 로컬 DB 초기화
   ```bash
   cd backend && ./gradlew test                  # 백엔드 (Docker 필요)
   cd frontend && npm run lint && npm run build  # 프론트
+  cd ai && pytest                               # AI 서비스
   ```
 
 ### 완료의 정의
 
 다음 넷을 모두 채워야 "완료"입니다. 이슈의 완료 기준도 이것을 바탕으로 씁니다.
 
-① 화면 또는 Swagger(`http://localhost:8080/swagger-ui/index.html`)로 동작 확인 ② 흐름 테스트 1개 이상 ③ PR 체크(`backend / test`, `frontend / check`) 통과 ④ `dev` 머지
+① 화면 또는 Swagger(`http://localhost:8080/swagger-ui/index.html`)로 동작 확인 ② 흐름 테스트 1개 이상 ③ PR 체크(`backend / test`, `frontend / check`, AI · 계약을 바꿨으면 `ai / test`) 통과 ④ `dev` 머지
 
 ## 6. 프로젝트 문서 관리 규칙
 
