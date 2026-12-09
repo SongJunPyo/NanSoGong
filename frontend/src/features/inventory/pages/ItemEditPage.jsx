@@ -196,7 +196,20 @@ export default function ItemEditPage() {
   return <ItemForm key={itemId ?? 'new'} title={title} item={itemId ? item.data : null} setting={itemId ? setting.data : null} />
 }
 
-function ItemForm({ title, item, setting }) {
+/**
+ * 다른 화면의 팝업에서 새 품목만 등록한다 (메뉴 레시피의 [재고 품목으로 등록]). 품목 등록 화면과 같은 입력 · 검사 · 저장을 쓴다.
+ *   name · unit: 미리 채울 품목명 · 관리 단위 (G · ML · EA 가 아니면 '개'로 시작)
+ *   onSaved(item): 품목과 주요 거래처까지 저장되면 부른다. 화면은 옮기지 않는다 (초기 재고 입력은 재고 화면에서)
+ *   앱 밖으로 나가는 "쇼핑몰에서 찾아보기"는 쓰지 않는다 — 다녀오면 팝업을 연 화면의 입력이 사라진다
+ */
+export function ItemCreateForm({ name, unit, onSaved }) {
+  return <ItemForm item={null} setting={null} embedded={{ name, unit, onSaved }} />
+}
+
+// 팝업 안: 화면 머리 · 제목 없이 칸만 쌓는다
+const EmbeddedFrame = ({ children }) => <div className="flex flex-col gap-5 pb-2">{children}</div>
+
+function ItemForm({ title, item, setting, embedded = null }) {
   const navigate = useNavigate()
   const location = useLocation()
   const save = useSaveInventoryItem()
@@ -208,7 +221,7 @@ function ItemForm({ title, item, setting }) {
 
   // 쇼핑몰에서 돌아왔으면(…?mallPick=1) 떠나기 전에 입력하던 값으로 시작한다. 주소의 쿼리는 처음 한 번만 읽고 지운다
   const [returned] = useState(() => {
-    if (!new URLSearchParams(location.search).has('mallPick')) return null
+    if (embedded || !new URLSearchParams(location.search).has('mallPick')) return null
     return { search: location.search, draft: readDraft(String(item?.id ?? 'new')) }
   })
   useEffect(() => {
@@ -218,9 +231,9 @@ function ItemForm({ title, item, setting }) {
   }, [returned]) // eslint-disable-line react-hooks/exhaustive-deps -- 처음 한 번만
   const draft = returned?.draft ?? null
 
-  const [itemName, setItemName] = useState(draft?.itemName ?? item?.name ?? '')
+  const [itemName, setItemName] = useState(draft?.itemName ?? item?.name ?? embedded?.name ?? '')
   const [category, setCategory] = useState(draft?.category ?? item?.category ?? '기타')
-  const [unit, setUnit] = useState(draft?.unit ?? item?.unit ?? 'EA')
+  const [unit, setUnit] = useState(draft?.unit ?? item?.unit ?? (UNIT_LABEL[embedded?.unit] ? embedded.unit : 'EA'))
   const [packLabel, setPackLabel] = useState(draft?.packLabel ?? item?.purchaseUnit ?? '개')
   // 새 품목은 빈칸으로 시작한다. 1을 미리 넣으면 단위를 ml · 팩으로 바꿨을 때 '1팩 = 1ml' 로 저장되기 쉽다 (#567)
   const [packSize, setPackSize] = useState(draft?.packSize ?? (item?.packSize != null ? numberText(item.packSize) : ''))
@@ -291,6 +304,10 @@ function ItemForm({ title, item, setting }) {
             return
           }
           toast(item ? '품목 정보를 저장했어요' : '품목을 추가했어요')
+          if (embedded) {
+            embedded.onSaved?.(saved)
+            return
+          }
           // 수정은 온 곳(품목 상세)으로 돌아가고, 새 품목은 바로 초기 재고 입력으로 이어 간다 (UF-09 2 → 3)
           //   쇼핑몰에 다녀왔으면 바로 앞 기록이 쇼핑몰 화면이라 뒤로 가지 않고 품목 상세로 바꾼다
           if (item && location.key !== 'default' && !returned) navigate(-1)
@@ -315,10 +332,11 @@ function ItemForm({ title, item, setting }) {
     </div>
   )
 
+  const Frame = embedded ? EmbeddedFrame : Screen
   return (
-    <Screen title={title}>
-      {/* 제목은 입력 중인 품목명을 그대로 따라간다 */}
-      <H1>{itemName.trim() || '새 품목'}</H1>
+    <Frame title={title}>
+      {/* 제목은 입력 중인 품목명을 그대로 따라간다 (팝업은 팝업 제목이 있다) */}
+      {!embedded && <H1>{itemName.trim() || '새 품목'}</H1>}
 
       <div className="flex flex-col">
         <Field
@@ -342,7 +360,7 @@ function ItemForm({ title, item, setting }) {
         <SelectField label={unitLocked ? '관리 단위 (바꿀 수 없어요)' : '관리 단위'} value={unit} onChange={changeUnit} options={ITEM_UNITS} disabled={unitLocked} />,
       )}
 
-      <SupplierCard choice={supplier} showErrors={triedSave} itemName={itemName} onFindInMall={findInMall} />
+      <SupplierCard choice={supplier} showErrors={triedSave} itemName={itemName} onFindInMall={embedded ? null : findInMall} />
 
       {showPack && (
         <>
@@ -417,7 +435,7 @@ function ItemForm({ title, item, setting }) {
       <ButtonLoading loading={save.isPending} loadingText="저장하고 있어요" onClick={saveItem}>
         저장
       </ButtonLoading>
-    </Screen>
+    </Frame>
   )
 }
 
@@ -578,6 +596,9 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
             <P>{selected.name}을(를) 지우려면 이 품목의 거래처를 다른 거래처로 바꿔 저장한 뒤 지울 수 있어요.</P>
           )}
         </div>
+      ) : !desktop && !onFindInMall ? (
+        // 팝업(메뉴 레시피의 품목 등록)에서는 쇼핑몰에 다녀올 수 없다: 다녀오면 팝업을 연 화면의 입력이 사라진다
+        <P>여기서는 쇼핑몰 상품을 고를 수 없어요. 오프라인 거래처로 먼저 저장하고, 재고 화면의 품목 수정에서 쇼핑몰 상품으로 바꿔 주세요.</P>
       ) : !desktop ? (
         // 지금은 모든 기기가 여기다 (useIsDesktop() = false). 아래 상품 주소 입력(데스크톱 분기)을 다시 살리면,
         // 제휴몰 상품 주소가 주소 이름의 BROWSER 거래처를 따로 만들지 않게(mallKey 거래처와 겹치지 않게) 함께 막아야 한다
@@ -607,7 +628,7 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
 
       {showErrors && choice.missing && (
         <p role="alert" className="rounded-input bg-warning-bg px-3 py-2.5 text-label text-ink">
-          주요 거래처를 하나 골라 주세요. {choice.tab === 'offline' ? '오프라인 거래처를 고르면' : desktop ? '상품 주소를 넣으면' : '쇼핑몰에서 상품을 고르면'} 재고가 부족할 때 그곳 기준으로 발주 추천을 만들어요.
+          주요 거래처를 하나 골라 주세요. {choice.tab === 'offline' || !onFindInMall ? '오프라인 거래처를 고르면' : desktop ? '상품 주소를 넣으면' : '쇼핑몰에서 상품을 고르면'} 재고가 부족할 때 그곳 기준으로 발주 추천을 만들어요.
         </p>
       )}
 
@@ -632,7 +653,7 @@ function SupplierCard({ choice, showErrors, itemName, onFindInMall }) {
         </div>
       )}
 
-      <MallSheet open={mallSheet} malls={choice.malls} onClose={() => setMallSheet(false)} onPick={onFindInMall} />
+      {onFindInMall && <MallSheet open={mallSheet} malls={choice.malls} onClose={() => setMallSheet(false)} onPick={onFindInMall} />}
 
       <DeleteSupplierSheet
         key={removing ? `delete-${removing.id}` : 'delete-closed'}

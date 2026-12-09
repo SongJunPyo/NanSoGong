@@ -1,16 +1,29 @@
-import { Link } from 'react-router-dom'
-import { Plus, Trash2 } from 'lucide-react'
-import { useRecipeItems } from '@/features/menu/queries'
-import { APPLIES_TO, draftUnitNote, unitLabel } from '@/features/menu/menuModel'
+import { useState } from 'react'
+import { PackagePlus, Plus, Trash2 } from 'lucide-react'
+import { Sheet } from '@/components/ui/sheet'
+import { ItemCreateForm } from '@/features/inventory/pages/ItemEditPage'
+import { useAddRecipeItem, useRecipeItems } from '@/features/menu/queries'
+import { APPLIES_TO, DRAFT_LINE_NOTE, draftUnitNote, unitLabel } from '@/features/menu/menuModel'
 
 /**
  * 레시피 편집기. 재료는 매장의 사용 중 재고 품목에서만 고른다 (레시피 저장은 등록 품목만 받는다). 단위는 품목의 관리 단위를 따른다.
  * delta: 옵션 레시피 (기본 레시피 대비 증감량, 음수 가능). 레시피를 편집해도 재고 데이터는 바꾸지 않는다.
+ * 목록에 없는 재료는 이 화면을 떠나지 않고 팝업에서 재고 품목으로 등록한다 (품목 등록 화면과 같은 폼).
+ *   AI 초안의 새 재료 줄은 그 이름 · 단위로 시작하고, 저장하면 그 줄에 연결한다. 아래쪽 버튼으로 등록하면 새 줄로 넣는다
  */
 export default function RecipeEditor({ rows, onChange, delta = false }) {
   const items = useRecipeItems()
+  const addRecipeItem = useAddRecipeItem()
+  const [creating, setCreating] = useState(null) // { index: 줄 번호 | null(새 줄), name, unit }
   const list = items.data ?? []
   const update = (index, changes) => onChange(rows.map((row, position) => position === index ? { ...row, ...changes } : row))
+  const created = (item) => {
+    addRecipeItem(item)
+    const picked = { itemId: item.id, name: item.name, unit: item.unit }
+    if (creating?.index != null && rows[creating.index]) update(creating.index, { ...picked, note: draftUnitNote(rows[creating.index], item) })
+    else onChange([...rows, { ...picked, quantity: '', appliesTo: 'ALL' }])
+    setCreating(null)
+  }
   const inputClass = 'mt-1 h-11 w-full min-w-0 rounded-lg border border-line bg-white px-3 text-label text-ink outline-none focus:ring-2 focus:ring-woori-blue'
   return (
     <div className="flex flex-col gap-3">
@@ -20,6 +33,7 @@ export default function RecipeEditor({ rows, onChange, delta = false }) {
         // 품목 목록을 다 받은 뒤에만 '사용 중지' 로 판단한다 (불러오는 중 · 실패에는 이름만 보여 준다)
         const known = list.some((item) => item.id === row.itemId)
         const inactive = items.isSuccess && !known
+        const unlinked = row.itemId == null && Boolean(row.name)
         return (
           <fieldset key={index} className="min-w-0 rounded-input bg-surface-muted p-3">
             <legend className="sr-only">재료 {index + 1}</legend>
@@ -46,12 +60,17 @@ export default function RecipeEditor({ rows, onChange, delta = false }) {
                 </select>
               </label>
             </div>
-            {row.note && <p className="mt-2 text-caption text-warning">{row.note}</p>}
+            {/* 품목이 비어 있는 AI 초안 줄: 새 재료 안내 문구 대신 등록 버튼을 둔다. 다른 이유(이름 겹침 등)는 문구도 남긴다 */}
+            {row.note && !(unlinked && row.note === DRAFT_LINE_NOTE.NEW_ITEM) && <p className="mt-2 text-caption text-warning">{row.note}</p>}
+            {unlinked && <button type="button" aria-label={`'${row.name}' 재고 품목으로 등록`} onClick={() => setCreating({ index, name: row.name, unit: row.unit })} className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-woori-blue/40 bg-white px-3 text-label font-bold text-woori-deep hover:bg-woori-tint focus-visible:outline-2 focus-visible:outline-woori-blue"><PackagePlus size={16} aria-hidden="true" />재고 품목으로 등록</button>}
           </fieldset>
         )
       })}
       <button type="button" onClick={() => onChange([...rows, { itemId: null, name: '', unit: null, quantity: '', appliesTo: 'ALL' }])} className="inline-flex min-h-11 items-center justify-center gap-1 rounded-input border border-dashed border-woori-blue/40 px-3 text-label font-bold text-woori-blue focus-visible:outline-2 focus-visible:outline-woori-blue"><Plus size={16} aria-hidden="true" />재료 추가</button>
-      <p className="text-caption text-ink-sub">{delta ? '기본 레시피에서 뺄 재료는 음수, 더할 재료는 양수로 입력해 주세요. ' : ''}목록에 없는 재료는 <Link to="/inventory/items/new/edit" className="font-bold text-woori-deep underline">재고에서 품목을 먼저 등록</Link>해 주세요. 메뉴를 등록해도 재고 수량은 생기지 않아요.</p>
+      <p className="text-caption text-ink-sub">{delta ? '기본 레시피에서 뺄 재료는 음수, 더할 재료는 양수로 입력해 주세요. ' : ''}목록에 없는 재료는 <button type="button" onClick={() => setCreating({ index: null, name: '', unit: null })} className="font-bold text-woori-deep underline focus-visible:outline-2 focus-visible:outline-woori-blue">재고 품목으로 등록</button>해 주세요. 메뉴를 등록해도 재고 수량은 생기지 않아요.</p>
+      <Sheet open={Boolean(creating)} onOpenChange={(open) => { if (!open) setCreating(null) }} title="재고 품목 등록" description="저장하면 이 레시피에 바로 연결돼요. 초기 재고는 재고 화면에서 입력해 주세요.">
+        {creating && <ItemCreateForm key={`${creating.index}:${creating.name}`} name={creating.name} unit={creating.unit} onSaved={created} />}
+      </Sheet>
     </div>
   )
 }
