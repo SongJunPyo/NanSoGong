@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router-dom'
 import { Screen } from '@/components/common/layout'
-import { Button, Card, Chips, Eyebrow, Field, H1, HeadRow, Label, Pill, Toggle } from '@/components/common/ui'
+import { Button, Chips, Eyebrow, Field, H1, Label } from '@/components/common/ui'
 
 /** 11-1 운영 일정 등록 (UF-05 6) */
 // '2026-11-22' → '2026.11.22 (토)' (캘린더에서 고른 날짜를 미리 채운다)
@@ -26,14 +26,6 @@ export default function ScheduleNewPage() {
       <Label>예상 영향</Label>
       <Chips items={['손님 많아짐', '손님 줄어듦', '잘 모르겠음']} />
       <Button to="/">저장</Button>
-      <Card tone="line">
-        <HeadRow title="자동으로 모은 주변 일정" size="text-base">
-          <Pill>수요 분석에 반영</Pill>
-        </HeadRow>
-        <Toggle label="성수 거리 축제" desc="11.22–11.23 · 성동구청" />
-        <Toggle label="○○대 기말고사" desc="12.8–12.12 · 학사일정" />
-        <Toggle label="성수역 공사" desc="11.25–11.28 · 서울교통공사" defaultChecked={false} />
-      </Card>
     </Screen>
   )
 }
