@@ -24,9 +24,11 @@ logger = logging.getLogger(__name__)
 WORKER_METRICS_PORT = 9101                      # node_exporter(9100) 다음 번호. dev compose · prod 보안 그룹과 같은 값
 UNKNOWN_MODEL = "unknown"
 
+TOKEN_KINDS = ("input", "output", "cache_read", "cache_creation")
+CACHE_CREATION_TTL_KEYS = ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
 LLM_TOKENS = Counter(
     "nansogong_llm_tokens",
-    "LLM 토큰 수 (kind: input · output)",
+    "LLM 토큰 수 (kind: input · output · cache_read · cache_creation). input 은 캐시 몫을 포함한 전체 입력이다",
     ["job_type", "model", "kind"],
 )
 LLM_CALLS = Counter(
@@ -60,7 +62,7 @@ def init_series(job_types: Iterable[str], model: str) -> None:
     for job_type in job_types:
         for result in ("ok", "error"):
             LLM_CALLS.labels(job_type, model, result)
-        for kind in ("input", "output"):
+        for kind in TOKEN_KINDS:
             LLM_TOKENS.labels(job_type, model, kind)
         LLM_SECONDS.labels(job_type, model)
 
@@ -84,8 +86,12 @@ def _model_from_response(response: LLMResult) -> str | None:
 
 
 def token_counts(response: LLMResult) -> dict[str, int]:
-    """응답 안의 입력 · 출력 토큰 수. 모델이 사용량을 주지 않으면 빈 dict."""
-    counts = {"input": 0, "output": 0}
+    """응답 안의 토큰 수 (TOKEN_KINDS). 모델이 사용량을 주지 않으면 빈 dict.
+
+    LangChain 은 input_tokens 에 캐시에서 읽은 · 캐시에 쓴 토큰까지 더해 준다 (langchain-anthropic _create_usage_metadata).
+    → input 은 캐싱 전후에 같은 기준으로 비교할 수 있고, 그중 캐시 몫은 input_token_details 의 cache_read · cache_creation 이다
+    """
+    counts = dict.fromkeys(TOKEN_KINDS, 0)
     found = False
     for generations in response.generations:
         for generation in generations:
@@ -93,9 +99,18 @@ def token_counts(response: LLMResult) -> dict[str, int]:
             if not usage:
                 continue
             found = True
+            details = usage.get("input_token_details") or {}
             counts["input"] += int(usage.get("input_tokens") or 0)
             counts["output"] += int(usage.get("output_tokens") or 0)
+            counts["cache_read"] += int(details.get("cache_read") or 0)
+            counts["cache_creation"] += cache_creation_tokens(details)
     return counts if found else {}
+
+
+def cache_creation_tokens(details: dict[str, Any]) -> int:
+    """캐시에 쓴 토큰. TTL 별 칸(5분 · 1시간)이 오면 LangChain 은 그쪽에 넣고 cache_creation 을 0 으로 둔다 (두 번 세지 않게)."""
+    by_ttl = sum(int(details.get(key) or 0) for key in CACHE_CREATION_TTL_KEYS)
+    return by_ttl or int(details.get("cache_creation") or 0)
 
 
 class LlmMetrics(BaseCallbackHandler):

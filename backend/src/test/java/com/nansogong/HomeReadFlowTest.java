@@ -103,7 +103,7 @@ class HomeReadFlowTest {
         String body = call(get(base + "/home")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.businessDate").value(today.toString()))
                 .andExpect(jsonPath("$.sales.available").value(true))
-                .andExpect(jsonPath("$.comparisonBasis").value("SAME_WEEKDAY_LAST_WEEK_SAME_TIME"))
+                .andExpect(jsonPath("$.comparisonBasis").value("SAME_WEEKDAY_LAST_WEEK_FULL_DAY"))
                 .andExpect(jsonPath("$.sales.data.totals.salesAmount").value(10000))
                 .andExpect(jsonPath("$.sales.data.comparison.totals.salesAmount").value(5000))
                 .andExpect(jsonPath("$.sales.data.comparison.salesAmount.rate").value(100.0))

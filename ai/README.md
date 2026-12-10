@@ -60,7 +60,7 @@ python -m app.worker          # 워커 (ai-worker). 작업을 받아 처리. 종
 | 공개 여부 | 🚨 인터넷에 열지 않는다. dev EC2 · prod 서버에서도 포트를 열지 않는다. 예외: prod 워커의 지표 포트 9101 (`/metrics` 만 응답) 은 모니터링 서버만 읽게 연다 (보안 그룹 `AppFromMonitoringAiWorkerIngress`) |
 | 배포 | dev: `infra/dev/update.sh` (compose), prod: 앱 서버마다 CodeDeploy (`infra/codedeploy/scripts/start.sh`). 계정 · 표 준비부터 워커까지 자동 ([docs/rules/architecture.md 배포 범위](../docs/rules/architecture.md#배포-범위)) |
 
-워커는 Prometheus 지표를 포트 9101 로 내보낸다 (`app/metrics.py`: LLM 호출 · 오류 · 토큰 · 응답 시간, 라벨은 작업 종류 · 모델만). 프롬프트 · 응답 문장은 넣지 않는다. LangChain 을 거치지 않는 트렌드 검색(API 서버)은 세지 않는다. 그리는 곳은 [운영 현황 상황판](../infra/README.md#운영-현황-상황판)
+워커는 Prometheus 지표를 포트 9101 로 내보낸다 (`app/metrics.py`: LLM 호출 · 오류 · 토큰 · 응답 시간, 라벨은 작업 종류 · 모델만. 토큰 `kind` 는 `input` · `output` · `cache_read` · `cache_creation` 이고, `input` 은 캐시 몫을 포함한 전체라 합계를 낼 때는 `input` · `output` 만 더한다). 프롬프트 · 응답 문장은 넣지 않는다. LangChain 을 거치지 않는 트렌드 검색(API 서버)은 세지 않는다. 그리는 곳은 [운영 현황 상황판](../infra/README.md#운영-현황-상황판)
 
 ### 올라간 추적 점검
 
@@ -183,7 +183,7 @@ pytest
 
 - 작업 등록부 · 체크포인트 테스트는 testcontainers 로 Postgres 17 컨테이너를 띄운다 → **Docker Desktop 이 켜져 있어야 한다.** Docker 가 없으면 내 PC 에서는 그 테스트만 건너뛰고, CI(`CI=true`)에서는 실패한다
 - 실제 모델 · 실제 Spring · 실제 LangSmith · 실제 쇼핑몰을 부르지 않는다 (`tests/fakes.py`, `tests/test_tracing.py`, 가짜 실행기 `tests/fake_executor.py`)
-- 수동 확인 (실제 모델, 과금): `python -m tests.manual.try_browser_loop` — 실제 모델이 메모리 속 데모 쇼핑몰(`tests/fake_browser.py`)을 조작하는 과정을 한 단계씩 출력한다 (브라우저 조작 루프, #461). 행동 하나에 모델 호출 한 번이고, `.env` 의 `AI_PROVIDER` · `AI_MODEL` · 키를 읽는다. `--scenario lookup` · `--goal "…"` · `--show-pages` 는 파일 머리말에 있다. `pytest` 에서는 돌지 않는다
+- 수동 확인 (실제 모델, 과금): `python -m tests.manual.try_browser_loop` — 실제 모델이 메모리 속 데모 쇼핑몰(`tests/fake_browser.py`)을 조작하는 과정을 한 단계씩 출력한다 (브라우저 조작 루프, #461). 행동 하나에 모델 호출 한 번이고, `.env` 의 `AI_PROVIDER` · `AI_MODEL` · 키를 읽는다. `--scenario lookup` · `--goal "…"` · `--show-pages` 는 파일 머리말에 있다. 호출마다 토큰 수(입력 · 그중 캐시 읽기 · 캐시 쓰기 · 출력)와 합계를 출력하고, `--no-cache` 로 프롬프트 캐싱을 끄고 돌려 캐싱 전후 입력 토큰을 비교한다. `pytest` 에서는 돌지 않는다
 
 ### 연동 스모크 (실제 연결, 과금)
 

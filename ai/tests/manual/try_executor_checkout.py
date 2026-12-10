@@ -36,7 +36,7 @@ from app.browser_picker import LlmStepPicker
 from app.browser_tasks import checkout_task, run_browser_command
 from app.config import Settings
 from app.models.executor import COMMAND_ADAPTER, CreateCheckoutCommand
-from app.worker import FORMAT_ERRORS, api_key, build_chat_model
+from app.worker import FORMAT_ERRORS, PROMPT_CACHE, api_key, build_chat_model
 from executor.api import RunningCommands, create_app
 from executor.running import RunningCommand
 from executor.session import LoginResult, MallSession
@@ -130,7 +130,7 @@ def main() -> None:
     if not api_key(settings):
         sys.exit(f"{settings.ai_provider.value} 키가 .env 에 없습니다")
     print(f"모델: {settings.ai_provider.value} / {settings.model_name()}")
-    picker = ShowingPicker(LlmStepPicker(build_chat_model(settings), FORMAT_ERRORS[settings.ai_provider]), args.show_pages)
+    picker = ShowingPicker(LlmStepPicker(build_chat_model(settings), FORMAT_ERRORS[settings.ai_provider], PROMPT_CACHE[settings.ai_provider]), args.show_pages)
     asyncio.run(run(checkout_command(args.item or DEFAULT_ITEMS), picker))
 
 
