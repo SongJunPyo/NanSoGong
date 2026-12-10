@@ -91,6 +91,8 @@ FORMAT_ERRORS = {
 }
 # 위 오류 중 모델 거절(콘텐츠 필터)인 것. 신메뉴는 사장님 조건 때문일 수 있어 조건을 고치게 안내한다
 REFUSAL_ERRORS = {AiProvider.ANTHROPIC: (), AiProvider.OPENAI: (openai.ContentFilterFinishReasonError,)}
+# 고정 프롬프트에 cache_control 을 붙일지 (app/browser_picker.py). OpenAI 는 1024 토큰 이상이면 알아서 캐시하고 이 표시를 모른다
+PROMPT_CACHE = {AiProvider.ANTHROPIC: True, AiProvider.OPENAI: False}
 
 
 def model_call_worst_seconds(provider: AiProvider = AiProvider.ANTHROPIC) -> float:
@@ -159,7 +161,7 @@ def build_worker(settings: Settings) -> tuple[Worker, Callable[[], None]]:
         JobType.PURCHASE_SUGGEST: PurchaseSuggestHandler(
             spring, LlmCandidatePicker(chat_model, format_errors), settings.executor_base_url),
         JobType.PURCHASE_EXECUTE: PurchaseExecuteHandler(
-            spring, LlmStepPicker(chat_model, format_errors), settings.executor_base_url),
+            spring, LlmStepPicker(chat_model, format_errors, PROMPT_CACHE[settings.ai_provider]), settings.executor_base_url),
         # 운영 분석은 작업 종류 하나를 입력의 scope 로 나눈다
         JobType.OPERATIONS_ANALYSIS: ScopedHandlers({
             "SALES": SalesAnalysisHandler(spring, LlmAnalysisWriter(chat_model, format_errors)),
