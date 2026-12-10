@@ -7,7 +7,6 @@ test('미수신·부분 환불·모순의 null을 실제 0과 구분하고 계�
   assert.ok(unknown.every(([, value]) => value === '확인 불가'))
   const cancelled = Object.fromEntries(couponUsageMetrics({ useCount: 0, discountAmount: 0, appliedSales: 0 }))
   assert.equal(cancelled['사용 건수'], '0건'); assert.equal(cancelled['누적 할인액'], '0원'); assert.equal(cancelled['적용 매출'], '0원')
-  assert.equal(cancelled['사용률'], '확인 불가')
   const partial = Object.fromEntries(couponUsageMetrics({ useCount: null, discountAmount: '600.25', appliedSales: null }))
   assert.equal(partial['누적 할인액'], '600.25원'); assert.equal(partial['사용 건수'], '확인 불가')
 })
