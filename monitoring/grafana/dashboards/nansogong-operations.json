@@ -1986,7 +1986,7 @@
           "datasource": {
             "type": "prometheus"
           },
-          "expr": "sum(increase(nansogong_llm_tokens_total[24h]))",
+          "expr": "sum(increase(nansogong_llm_tokens_total{kind=~\"input|output\"}[24h]))",
           "instant": true
         }
       ],
@@ -2128,7 +2128,7 @@
           "datasource": {
             "type": "prometheus"
           },
-          "expr": "sum by (job_type) (increase(nansogong_llm_tokens_total[$__rate_interval]))",
+          "expr": "sum by (job_type) (increase(nansogong_llm_tokens_total{kind=~\"input|output\"}[$__rate_interval]))",
           "legendFormat": "{{job_type}}"
         }
       ],

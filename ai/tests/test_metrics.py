@@ -90,12 +90,32 @@ def test_missing_usage_counts_call_but_no_tokens():
 
 def test_token_counts_boundaries():
     assert token_counts(answer(None)) == {}
-    assert token_counts(answer({"input_tokens": 0, "output_tokens": 0, "total_tokens": 0})) == {"input": 0, "output": 0}
+    zero = {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0}
+    assert token_counts(answer({"input_tokens": 0, "output_tokens": 0, "total_tokens": 0})) == zero
     two = LLMResult(generations=[[
         ChatGeneration(message=AIMessage(content="a", usage_metadata=USAGE)),
         ChatGeneration(message=AIMessage(content="b", usage_metadata=USAGE)),
     ]])
-    assert token_counts(two) == {"input": 240, "output": 60}
+    assert token_counts(two) == {"input": 240, "output": 60, "cache_read": 0, "cache_creation": 0}
+
+
+def test_cache_tokens_are_counted_inside_input():
+    """LangChain 은 input_tokens 에 캐시 몫을 더해 준다 → input 은 전체, cache_* 는 그중 캐시 몫."""
+    read = {"input_tokens": 1000, "output_tokens": 10, "total_tokens": 1010,
+            "input_token_details": {"cache_read": 800, "cache_creation": 0}}
+    # TTL 별 칸이 오면 LangChain 은 cache_creation 을 0 으로 두고 그쪽에 넣는다 (두 번 세지 않게)
+    write_by_ttl = {"input_tokens": 1000, "output_tokens": 10, "total_tokens": 1010,
+                    "input_token_details": {"cache_read": 0, "cache_creation": 0, "ephemeral_5m_input_tokens": 800}}
+    write_plain = {"input_tokens": 1000, "output_tokens": 10, "total_tokens": 1010,
+                   "input_token_details": {"cache_creation": 800}}
+
+    assert token_counts(answer(read)) == {"input": 1000, "output": 10, "cache_read": 800, "cache_creation": 0}
+    assert token_counts(answer(write_by_ttl)) == {"input": 1000, "output": 10, "cache_read": 0, "cache_creation": 800}
+    assert token_counts(answer(write_plain)) == {"input": 1000, "output": 10, "cache_read": 0, "cache_creation": 800}
+
+    metrics = LlmMetrics("T_CACHE")
+    metrics.on_llm_end(answer(read, {"model_name": "m"}), run_id=uuid4())
+    assert tokens("T_CACHE", "m", "cache_read") == 800 and tokens("T_CACHE", "m", "input") == 1000
 
 
 def test_end_without_start_still_counts_call():
@@ -118,6 +138,8 @@ def test_init_series_creates_zero_rows_before_first_call():
         assert calls(job_type, "claude-haiku-5-5", "error") == 0
         assert tokens(job_type, "claude-haiku-5-5", "input") == 0
         assert tokens(job_type, "claude-haiku-5-5", "output") == 0
+        assert tokens(job_type, "claude-haiku-5-5", "cache_read") == 0
+        assert tokens(job_type, "claude-haiku-5-5", "cache_creation") == 0
         assert seconds_count(job_type, "claude-haiku-5-5") == 0
 
     # 미리 만든 칸에 첫 호출이 그대로 더해진다 (같은 모델 이름 = ls_model_name)

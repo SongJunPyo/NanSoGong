@@ -6,9 +6,12 @@
     python -m tests.manual.try_browser_loop --scenario search   # 검색 명령 ('원두')
     python -m tests.manual.try_browser_loop --goal "서울우유 1L 2개를 장바구니에 담고 주문서를 만든다"
     python -m tests.manual.try_browser_loop --show-pages        # 모델이 받은 화면 글(가린 것)도 출력
+    python -m tests.manual.try_browser_loop --no-cache          # 프롬프트 캐싱을 끄고 돌린다 (캐싱 전후 입력 토큰 비교용)
 
 - 실제 모델을 부른다 (과금). 행동 하나에 모델 호출 한 번이다. 키 · 모델은 .env 의 AI_PROVIDER · AI_MODEL ·
   ANTHROPIC_API_KEY(또는 OPENAI_*)를 읽는다. 키 값은 출력하지 않는다
+- 호출마다 토큰 수(입력 · 그중 캐시 읽기 · 캐시 쓰기 · 출력)를 출력하고 끝에 합계를 낸다.
+  입력은 캐시 몫을 포함한 전체라서 --no-cache 로 돈 것과 그대로 비교할 수 있다
 - 시나리오의 목표 · 시작 화면 · 상한은 실제 명령과 같은 함수(app/browser_tasks.py)로 만든다
 - 실행기(#462) 대신 가짜 브라우저를 HTTP 뒤에 두고 실제 클라이언트로 부른다. 쇼핑몰 · Spring 은 부르지 않는다. LangSmith 추적도 끈다
 - 화면 글은 가린 것만 출력한다 (모델이 받은 것과 같다). 가짜 쇼핑몰의 계정 이름 · 주소는 가짜 값이다
@@ -21,14 +24,19 @@ import sys
 from pathlib import Path
 
 from dataclasses import replace
+from typing import Any
+
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.outputs import LLMResult
 
 from app.browser_loop import describe
 from app.browser_picker import LlmStepPicker
 from app.browser_tasks import checkout_task, lookup_task, run_browser_command, search_task
 from app.config import Settings
+from app.metrics import TOKEN_KINDS, token_counts
 from app.models.browser import BrowserRequest
 from app.models.executor import CreateCheckoutPayload, LookupProductPayload, SearchProductsPayload
-from app.worker import FORMAT_ERRORS, api_key, build_chat_model
+from app.worker import FORMAT_ERRORS, PROMPT_CACHE, api_key, build_chat_model
 from tests.fake_browser import COMMAND_ID, PRODUCTS, FakeBrowser, executor_transport
 
 # .env 에서 읽는 칸 (그 밖의 값 · 추적 설정은 읽지 않는다)
@@ -69,12 +77,31 @@ def load_env(path: Path) -> None:
         os.environ[name] = "false"
 
 
-class ShowingPicker:
-    """실제 선택기를 감싸 고를 때마다 행동 · 이유를 출력한다."""
+class UsageLog(BaseCallbackHandler):
+    """모델 호출마다 토큰 수를 모은다 (app/metrics.token_counts 와 같은 기준)."""
 
-    def __init__(self, picker: LlmStepPicker, show_pages: bool):
+    def __init__(self):
+        self.calls: list[dict[str, int]] = []
+
+    def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
+        self.calls.append(token_counts(response) or dict.fromkeys(TOKEN_KINDS, 0))
+
+    def total(self) -> dict[str, int]:
+        return {kind: sum(call[kind] for call in self.calls) for kind in TOKEN_KINDS}
+
+
+def usage_line(counts: dict[str, int]) -> str:
+    return (f"입력 {counts['input']:,} (캐시 읽기 {counts['cache_read']:,} · 캐시 쓰기 {counts['cache_creation']:,})"
+            f" · 출력 {counts['output']:,}")
+
+
+class ShowingPicker:
+    """실제 선택기를 감싸 고를 때마다 행동 · 이유 · 토큰 수를 출력한다."""
+
+    def __init__(self, picker: LlmStepPicker, show_pages: bool, usage: UsageLog | None = None):
         self._picker = picker
         self._show_pages = show_pages
+        self._usage = usage
         self.calls = 0
 
     def pick(self, goal: str, page: str, notes: list[str], done: list[str]) -> BrowserRequest:
@@ -92,6 +119,8 @@ class ShowingPicker:
         typed = f' "{request.text}"' if request.text else ""
         print(f"  [{self.calls:>2}] {request.action.value} {target}{typed}")
         print(f"       이유: {self._picker.last_reason or '-'}")
+        if self._usage and self._usage.calls:
+            print(f"       토큰: {usage_line(self._usage.calls[-1])}")
         return request
 
 
@@ -101,6 +130,7 @@ def main() -> None:
     parser.add_argument("--goal", help="목표 문장을 바꾼다 (시나리오의 끝내는 조건은 그대로)")
     parser.add_argument("--env-file", type=Path, default=Path(__file__).resolve().parents[3] / ".env")
     parser.add_argument("--show-pages", action="store_true", help="모델이 받은 화면 글(가린 것)도 출력")
+    parser.add_argument("--no-cache", action="store_true", help="프롬프트 캐싱을 끄고 돌린다 (캐싱 전후 비교용)")
     args = parser.parse_args()
 
     load_env(args.env_file)
@@ -109,17 +139,25 @@ def main() -> None:
         sys.exit(f"{settings.ai_provider.value} 키가 .env 에 없습니다")
     scenario = SCENARIOS[args.scenario]
     task = replace(scenario["task"], goal=args.goal) if args.goal else scenario["task"]
+    cache_rules = PROMPT_CACHE[settings.ai_provider] and not args.no_cache
     print(f"모델: {settings.ai_provider.value} / {settings.model_name()}")
+    print(f"프롬프트 캐싱: {'켬' if cache_rules else '끔'}")
     print(f"목표: {task.goal}")
     print(f"시작 화면: {task.start_path}")
     print(f"상한: 요청 {task.limits.max_steps}번 · {task.limits.max_seconds:.0f}초\n")
 
     browser = FakeBrowser(answer_page=scenario["answer_page"])
-    picker = ShowingPicker(LlmStepPicker(build_chat_model(settings), FORMAT_ERRORS[settings.ai_provider]), args.show_pages)
+    usage = UsageLog()
+    chat_model = build_chat_model(settings)
+    chat_model.callbacks = [usage]
+    picker = ShowingPicker(LlmStepPicker(chat_model, FORMAT_ERRORS[settings.ai_provider], cache_rules), args.show_pages, usage)
     result = run_browser_command(task, picker, "http://executor.invalid", COMMAND_ID, TOKEN,
                                  transport=executor_transport(browser, TOKEN))
 
     print(f"\n결과: {result.outcome.value} · 실행기 요청 {result.steps}번 · 모델 호출 {picker.calls}번")
+    total = usage.total()
+    print(f"토큰 합계 ({len(usage.calls)}번 호출): {usage_line(total)}")
+    print(f"  캐시를 거치지 않은 입력: {total['input'] - total['cache_read'] - total['cache_creation']:,}")
     print("행동 기록 (가린 값):")
     for i, step in enumerate(result.history, start=1):
         print(f"  {i:>2}. {describe(step)}")
