@@ -82,9 +82,6 @@ export function couponUsageMetrics(usage = {}) {
     ['사용 건수', formatCouponCount(usage.useCount)],
     ['누적 할인액', formatCashflowAmount(usage.discountAmount)],
     ['적용 매출', formatCashflowAmount(usage.appliedSales)],
-    ['사용률', formatCouponRate(usage.usageRate)],
-    ['실제 발행량', known(usage.issuedCount) ? `${Number(usage.issuedCount).toLocaleString('ko-KR')}장` : '확인 불가'],
-    ['전환율', formatCouponRate(usage.conversionRate)],
   ]
 }
 
