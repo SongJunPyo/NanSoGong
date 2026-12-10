@@ -88,7 +88,7 @@ class HomeReadServiceTest {
         assertThat(result.businessDate()).isEqualTo(LocalDate.of(2027, 1, 1));
         assertThat(result.timezone()).isEqualTo("Asia/Seoul");
         assertThat(result.storeName()).isEqualTo("우리 매장");
-        assertThat(result.comparisonBasis()).isEqualTo("SAME_WEEKDAY_LAST_WEEK_SAME_TIME");
+        assertThat(result.comparisonBasis()).isEqualTo("SAME_WEEKDAY_LAST_WEEK_FULL_DAY");
         assertThat(result.fetchedAt()).isEqualTo(now);
         verify(sales).getHomeSummary(1L, 2L, now);
     }

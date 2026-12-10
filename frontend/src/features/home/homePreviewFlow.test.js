@@ -46,19 +46,19 @@ const client = () => {
   return cache
 }
 
-test('홈 매출은 동일 시각 기준만 표시하고 구버전 하루 전체 비교·비교 불가를 대체하지 않는다', () => {
+test('홈 매출은 매출 현황과 같은 전주 하루 전체 기준만 표시하고 다른 기준·비교 불가를 대체하지 않는다', () => {
   const cache = client()
   const sales = { totals: { salesAmount: 20000 }, comparison: { salesAmount: { amount: 10000, rate: 100 } } }
   const renderSales = (comparisonBasis, data = sales) => renderToStaticMarkup(createElement(QueryClientProvider, { client: cache },
     createElement(MemoryRouter, null, createElement(SalesCard, { home: { data: { comparisonBasis, sales: section(data) } } }))))
   try {
-    assert.match(renderSales('SAME_WEEKDAY_LAST_WEEK_SAME_TIME'), /\+100\.0%/)
-    for (const basis of ['SAME_WEEKDAY_LAST_WEEK_FULL_DAY', undefined]) {
+    assert.match(renderSales('SAME_WEEKDAY_LAST_WEEK_FULL_DAY'), /\+100\.0%/)
+    for (const basis of ['SAME_WEEKDAY_LAST_WEEK_SAME_TIME', undefined]) {
       const html = renderSales(basis)
       assert.match(html, /비교 불가/)
       assert.doesNotMatch(html, /100\.0%/)
     }
-    const noBaseline = renderSales('SAME_WEEKDAY_LAST_WEEK_SAME_TIME', {
+    const noBaseline = renderSales('SAME_WEEKDAY_LAST_WEEK_FULL_DAY', {
       ...sales, comparison: { salesAmount: { amount: 20000, rate: null } },
     })
     assert.match(noBaseline, /비교 불가/)
